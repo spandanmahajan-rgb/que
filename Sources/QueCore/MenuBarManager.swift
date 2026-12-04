@@ -241,7 +241,7 @@ public final class MenuBarManager: NSObject {
     }
 
     @objc public func clearDeck() {
-        queueManager.clear()
+        queueManager.clearAll()
         updateStatusItemBadge()
     }
 

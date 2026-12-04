@@ -45,8 +45,10 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
 
     private var badgeWidth: CGFloat {
         // Dot + count, ~10pt visible padding each side: 40pt for one digit, 8pt more per extra digit.
+        // Text adds the ⌶ after the count; with text only, the ⌶ takes the count's place.
+        if queueManager.isEmpty && queueManager.hasText { return 40.0 }
         let digits = String(queueManager.count).count
-        return 40.0 + CGFloat(max(digits, 1) - 1) * 8.0
+        return 40.0 + CGFloat(max(digits, 1) - 1) * 8.0 + (queueManager.hasText ? 12.0 : 0)
     }
 
     // MARK: Notice state
@@ -61,12 +63,12 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
     private var targetSize: NSSize {
         if isCollapsing { return Self.dotSize }
         if let notice = notice { return hudView.preferredSize(for: notice) }
-        if isWorking && queueManager.isEmpty { return Self.dotSize }   // just the bouncing dot until the GIF lands
+        if isWorking && queueManager.isCompletelyEmpty { return Self.dotSize }   // just the bouncing dot until the GIF lands
         return NSSize(width: badgeWidth, height: badgeHeight)
     }
 
     /// The pill is on screen while the deck has items, a notice is showing, or it is collapsing away.
-    private var isActive: Bool { !queueManager.isEmpty || notice != nil || isCollapsing || isWorking }
+    private var isActive: Bool { !queueManager.isCompletelyEmpty || notice != nil || isCollapsing || isWorking }
 
     /// A video → GIF or a Pinterest pin is on its way: the dot turns grey and bounces until it lands (Que stays on
     /// screen meanwhile, as just the dot when it's empty).
@@ -162,13 +164,13 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
 
         // Wire up Shake gesture: Discard ENTIRE deck (Clear All)
         shakeDetector.onShakeDetected = { [weak self] in
-            guard let self = self, !self.queueManager.isEmpty, !self.isDragging, !self.isDismissing else { return }
+            guard let self = self, !self.queueManager.isCompletelyEmpty, !self.isDragging, !self.isDismissing else { return }
             if self.previewPanel.isVisible {
                 self.previewPanel.close()
             }
             self.isDismissing = true
             self.hudView.triggerDismissPuffAnimation {
-                self.queueManager.clear()
+                self.queueManager.clearAll()
                 self.isDismissing = false
                 self.refreshHUD()
             }
@@ -178,6 +180,11 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             guard let self = self else { return }
             // Keep an open preview in sync (new copy, ✕ delete, deck cleared)
             if self.previewPanel.isVisible { self.previewPanel.refresh() }
+            self.refreshHUD()
+        }
+        queueManager.addTextObserver { [weak self] in
+            guard let self = self else { return }
+            if self.previewPanel.isVisible { self.previewPanel.refreshText() }
             self.refreshHUD()
         }
 
@@ -443,13 +450,14 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         previousCount = count
 
         hudView.updateCount(count, animateGlow: hasNewItems)
+        hudView.showsText = queueManager.hasText
 
         if isActive { startTracking() } else { isTapSnapped = false; stopTracking() }   // the tick that resets it stops with the timer
 
         // Size changes animate in updatePosition(). When appearing for a notice, start as the dot and fade in,
         // so the message grows out of it from the left; otherwise appear at full size as before.
         if !isVisible {
-            let startsAsDot = (notice != nil || isWorking) && queueManager.isEmpty
+            let startsAsDot = (notice != nil || isWorking) && queueManager.isCompletelyEmpty
             setFrame(NSRect(origin: frame.origin, size: startsAsDot ? Self.dotSize : targetSize), display: false)
             if startsAsDot && !isSuspended {
                 alphaValue = 0
@@ -463,7 +471,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
                 setFrameOrigin(NSPoint(x: mousePos.x + 22, y: mousePos.y - frame.height - 10))
                 orderFrontRegardless()
                 // The full badge arrives with a short scale-and-fade instead of popping in (the dot case already fades above).
-                if !(notice != nil || isWorking) || !queueManager.isEmpty { animateArrival() }
+                if !(notice != nil || isWorking) || !queueManager.isCompletelyEmpty { animateArrival() }
             }
         } else {
             orderOut(nil)
@@ -536,9 +544,9 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         noticeToken &+= 1
 
         // Still working on an empty Que: shrink back to the bouncing dot instead of collapsing away.
-        guard animated, queueManager.isEmpty, !isWorking, isVisible, !isSuspended else {
+        guard animated, queueManager.isCompletelyEmpty, !isWorking, isVisible, !isSuspended else {
             hudView.setNotice(nil)
-            if queueManager.isEmpty { hudView.restoreCountInstantly() }
+            if queueManager.isCompletelyEmpty { hudView.restoreCountInstantly() }
             refreshHUD()
             return
         }
@@ -598,7 +606,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
     }
 
     public func deckHUDViewDidRequestClear(_ view: DeckHUDView) {
-        queueManager.clear()
+        queueManager.clearAll()
         refreshHUD()
     }
 
@@ -611,7 +619,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             previewPanel.close()
             return
         }
-        guard !queueManager.isEmpty, !isDragging, !isDismissing else { return }
+        guard !queueManager.isCompletelyEmpty, !isDragging, !isDismissing else { return }
 
         // Morph effect: The pill seamlessly blossoms into the preview deck.
         // We hide the pill so there is NEVER a second deck beside it!

@@ -54,6 +54,10 @@ public final class DeckHUDView: NSView, NSDraggingSource {
     // Subviews
     private let dotView = NSView()
     private let countLabel = NSTextField(labelWithString: "0")
+    /// ⌶ after the count while Que holds text (⌘C twice); in the count's place when there are no images.
+    private let textIcon = IBeamView()
+    private var textIconAfterCount: NSLayoutConstraint?
+    private var textIconAfterDot: NSLayoutConstraint?
 
     // Notice (PillNotice): text that replaces the count while a message is showing.
     // The text sits at its final width inside a clip that is exactly the pill's shape, so as the pill grows from the
@@ -134,6 +138,12 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(countLabel)
 
+        // The text cursor macOS shows over text, blinking like a caret, so "Que holds text" reads at a glance.
+        textIcon.isHidden = true
+        textIcon.setAccessibilityElement(false)   // the pill's value says "and text"
+        textIcon.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(textIcon)
+
         // 6. Solid Deck Logo icon (subtle, secondary accent)
 
         NSLayoutConstraint.activate([
@@ -148,6 +158,15 @@ public final class DeckHUDView: NSView, NSDraggingSource {
             countLabel.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 4),
             countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
 
+            textIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textIcon.widthAnchor.constraint(equalToConstant: IBeamView.size.width),
+            textIcon.heightAnchor.constraint(equalToConstant: IBeamView.size.height),
+            {
+                let c = textIcon.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -9)
+                c.priority = .dragThatCannotResizeWindow
+                return c
+            }(),
+
             // Not required: lets the pill shrink to its 28pt dot when collapsing (the count is hidden then).
             {
                 let c = countLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10)
@@ -155,6 +174,10 @@ public final class DeckHUDView: NSView, NSDraggingSource {
                 return c
             }()
         ])
+
+        textIconAfterCount = textIcon.leadingAnchor.constraint(equalTo: countLabel.trailingAnchor, constant: 1)
+        textIconAfterDot = textIcon.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 5)
+        textIconAfterCount?.isActive = true
 
         // 7. Notice text (hidden until a PillNotice is shown)
         for label in [noticeMessageLabel, noticeDetailLabel] {
@@ -247,6 +270,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         visualEffectView.material = dark ? .hudWindow : .popover
         visualEffectView.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         countLabel.textColor = inkColor
+        textIcon.color = inkColor
         noticeMessageLabel.textColor = inkColor
         noticeDetailLabel.textColor = inkColor.withAlphaComponent(dark ? 0.72 : 0.62)
         if activeNotice == nil { dotView.layer?.backgroundColor = idleDotColor.cgColor }
@@ -477,9 +501,24 @@ public final class DeckHUDView: NSView, NSDraggingSource {
 
     private var countDescription: String {
         let count = queueManager?.count ?? 0
-        let items = count == 1 ? "1 item" : "\(count) items"
+        var items = count == 1 ? "1 item" : "\(count) items"
+        if queueManager?.hasText == true { items += ", and text" }
         if isWorking { return "Adding to Que, \(items)" }
         return isPaused ? "Paused, \(items)" : items
+    }
+
+    /// Shows the ⌶ while Que holds text; it arrives with the usual glow.
+    public var showsText = false {
+        didSet {
+            let textOnly = showsText && (queueManager?.isEmpty ?? true)
+            textIconAfterCount?.isActive = !textOnly
+            textIconAfterDot?.isActive = textOnly
+            guard showsText != oldValue else { return }
+            textIcon.isHidden = !showsText
+            textIcon.isBlinking = showsText && activeNotice == nil
+            setAccessibilityValue(countDescription)
+            if showsText && activeNotice == nil { triggerCaptureGlowAnimation() }
+        }
     }
 
     public func updateCount(_ count: Int, animateGlow: Bool = false) {
@@ -528,7 +567,9 @@ public final class DeckHUDView: NSView, NSDraggingSource {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.12
                 countLabel.animator().alphaValue = 0
+                textIcon.animator().alphaValue = 0
             }
+            textIcon.isBlinking = false   // the blink would show through the message
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.24
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -552,7 +593,9 @@ public final class DeckHUDView: NSView, NSDraggingSource {
                     context.duration = 0.16
                     context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
                     self.countLabel.animator().alphaValue = 1
+                    self.textIcon.animator().alphaValue = 1
                 }
+                self.textIcon.isBlinking = self.showsText
             }
         }
     }
@@ -561,6 +604,8 @@ public final class DeckHUDView: NSView, NSDraggingSource {
     public func restoreCountInstantly() {
         noticeStack.alphaValue = 0
         countLabel.alphaValue = 1
+        textIcon.alphaValue = 1
+        textIcon.isBlinking = showsText
     }
 
     /// Solid shape illumination glow through native Liquid Glass
@@ -705,7 +750,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
             if notice.primaryAction != nil && notice.alternateAction != nil { beginLongPress() }
             return
         }
-        guard let items = queueManager?.items, !items.isEmpty else { return }
+        guard let qm = queueManager, !qm.isCompletelyEmpty else { return }
         dragStartScreenPoint = NSEvent.mouseLocation
         isDraggingSessionActive = false
         // Remember ⌥ at press time (user may release it before mouse-up)
@@ -759,7 +804,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
             return
         }
 
-        guard let items = queueManager?.items, !items.isEmpty else { return }
+        guard let qm = queueManager, !qm.isCompletelyEmpty else { return }
 
         // ⌥ + click (no drag) → toggle the preview grid instead of copying the batch
         if clickHadOption {
@@ -767,6 +812,8 @@ public final class DeckHUDView: NSView, NSDraggingSource {
             delegate?.deckHUDViewDidRequestPreview(self)
             return
         }
+        let items = qm.items
+        guard !items.isEmpty else { return }   // text only: ⌘V already pastes it
 
         // Quick click without holding!
         // 1. Arm clipboard with full batch
@@ -958,5 +1005,37 @@ final class BevelView: NSView {
         inset(-2.2, blur: isDark ? 2.1 : 2.8, grow: isDark ? 1.75 : 1.4,
               isDark ? NSColor(white: 1, alpha: 0.5) : NSColor(red: 0.08, green: 0.08, blue: 0.16, alpha: 0.22))
         inset(2.5, blur: 1.75, grow: 1.4, NSColor(white: 1, alpha: isDark ? 0.95 : 1))
+    }
+}
+
+/// A text cursor (I-beam) drawn to match the count's ink, blinking on and off like a caret while Que holds text.
+/// Drawn rather than an SF Symbol: macOS's text-cursor symbols all include a letter. Reduce Motion: steady.
+final class IBeamView: NSView {
+    static let size = NSSize(width: 7, height: 13)
+    var color: NSColor = .white { didSet { needsDisplay = true } }
+
+    var isBlinking = false {
+        didSet {
+            guard isBlinking != oldValue else { return }
+            wantsLayer = true
+            layer?.removeAnimation(forKey: "blink")
+            guard isBlinking, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            // About a caret's rhythm: ~0.5 s on, ~0.5 s off, with a short fade at each change.
+            let blink = CAKeyframeAnimation(keyPath: "opacity")
+            blink.values = [1, 1, 0, 0, 1]
+            blink.keyTimes = [0, 0.45, 0.55, 0.95, 1]
+            blink.duration = 1.06
+            blink.repeatCount = .infinity
+            layer?.add(blink, forKey: "blink")
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        let w = bounds.width, h = bounds.height, line: CGFloat = 1.5
+        let stemX = ((w - line) / 2).rounded()
+        NSBezierPath(rect: NSRect(x: stemX, y: 0, width: line, height: h)).fill()        // stem
+        NSBezierPath(rect: NSRect(x: 0, y: h - line, width: w, height: line)).fill()     // top serif
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: w, height: line)).fill()            // bottom serif
     }
 }

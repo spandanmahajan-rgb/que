@@ -70,6 +70,13 @@ public final class ClipboardWatcher {
         return URLSession(configuration: config)
     }()
 
+    /// Text copied with ⌘C twice joins Que's text; ⌘V then pastes all of it.
+    private let textCollector = TextCollector()
+    private var textSeenChangeCount = -1
+    /// The clipboard change that holds Que's text (the copy that added a bit, or Que's own write). Que only rewrites
+    /// the clipboard while it's still that one, so an edit never overwrites something the user copied since.
+    private var textClipboardChangeCount = -1
+
     /// Whether smart filtering for pure vector/layer authoring copies is active
     public var isSmartFilterEnabled: Bool = true
 
@@ -100,6 +107,7 @@ public final class ClipboardWatcher {
         self.queueManager = queueManager
         self.pasteboard = pasteboard
         self.lastProcessedChangeCount = pasteboard.changeCount
+        queueManager.addTextObserver { [weak self] in self?.syncTextToClipboard() }
     }
 
     public func start(pollingInterval: TimeInterval = 0.08) {
@@ -227,6 +235,16 @@ public final class ClipboardWatcher {
         if types.contains(where: { Self.secretMarkerTypes.contains($0.rawValue) }) {
             lastProcessedChangeCount = changeCount
             return true
+        }
+
+        // Once per clipboard change: the retries below re-read the same change, which must not count as a second copy.
+        if changeCount != textSeenChangeCount {
+            textSeenChangeCount = changeCount
+            if collectText() {
+                lastProcessedChangeCount = changeCount
+                cancelPendingRetries()
+                return true
+            }
         }
 
         if isSmartFilterEnabled {
@@ -396,6 +414,32 @@ public final class ClipboardWatcher {
         guard let url = URL(string: string) else { return }
         if rejectIfWebM(url) { return }   // don't download a file we can't convert
         downloadAndConvertVideo(url, ticket: beginWork(isVideo: true))
+    }
+
+    /// Feeds plain-text copies (not files or images) to the collector. When a double copy adds a bit, the clipboard gets
+    /// everything collected, marked as Que's own so it isn't read again.
+    private func collectText() -> Bool {
+        let types = pasteboard.types ?? []
+        let isPlainText = !types.contains { t in
+            t == .fileURL || t.rawValue == "NSFilenamesPboardType" || Self.rawImageFlavors.contains { $0.0.contains(t) }
+        }
+        let text = isPlainText ? pasteboard.string(forType: .string) : nil
+        guard let bit = text, textCollector.isDoubleCopy(text: text, at: CACurrentMediaTime()) else { return false }
+        textClipboardChangeCount = pasteboard.changeCount
+        queueManager.appendText(bit)   // the text observer puts the whole text on the clipboard
+        onNotice?(.textJoined(count: queueManager.textBits))
+        return true
+    }
+
+    /// Keeps the clipboard equal to Que's text after a new bit or an edit, while the clipboard is still Que's.
+    private func syncTextToClipboard() {
+        let text = queueManager.text
+        guard !text.isEmpty, pasteboard.changeCount == textClipboardChangeCount,
+              pasteboard.string(forType: .string) != text else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        pasteboard.setString("cursordeck", forType: .init("com.cursordeck.internal-marker"))
+        textClipboardChangeCount = pasteboard.changeCount
     }
 
     /// Copied image files are converted/copied off the main thread (big HEIC/TIFF files used to freeze the pill).

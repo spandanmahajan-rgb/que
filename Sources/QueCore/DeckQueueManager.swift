@@ -34,6 +34,43 @@ public final class DeckQueueManager {
 
     private var observers: [UUID: ([DeckItem]) -> Void] = [:]
 
+    // MARK: - Text (⌘C twice). In memory only, never on disk. `isEmpty`/`count` stay about images.
+
+    /// Everything ⌘V pastes, one bit per line. The user can edit it freely in the preview.
+    public private(set) var text = ""
+    /// Bits added since the text was last cleared (edits don't change it).
+    public private(set) var textBits = 0
+    public var hasText: Bool { !text.isEmpty }
+    /// Neither images nor text.
+    public var isCompletelyEmpty: Bool { items.isEmpty && text.isEmpty }
+    /// Called right away (main queue) whenever the text changes. Separate from `addObserver`, so typing in the
+    /// preview doesn't rebuild the image grid on every key.
+    private var textObservers: [() -> Void] = []
+    public func addTextObserver(_ observer: @escaping () -> Void) { textObservers.append(observer) }
+
+    public func appendText(_ bit: String) {
+        let trimmed = bit.trimmingCharacters(in: .newlines)
+        text = text.isEmpty ? trimmed : text + "\n" + trimmed
+        textBits += 1
+        textObservers.forEach { $0() }
+    }
+
+    /// An edit in the preview. Emptying it clears the text.
+    public func setText(_ newText: String) {
+        guard newText != text else { return }
+        text = newText
+        if text.isEmpty { textBits = 0 }
+        textObservers.forEach { $0() }
+    }
+
+    public func clearText() { setText("") }
+
+    /// Clear Que and shake: images and text. (A drop empties only the images, which are what it dropped.)
+    public func clearAll() {
+        clear()
+        clearText()
+    }
+
     @discardableResult
     public func addObserver(_ observer: @escaping ([DeckItem]) -> Void) -> UUID {
         let id = UUID()

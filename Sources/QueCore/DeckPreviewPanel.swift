@@ -47,6 +47,18 @@ public final class DeckPreviewPanel: NSPanel {
     private let gridView = FlippedView()
     private weak var queueManager: DeckQueueManager?
 
+    /// Text (⌘C twice): one editable box above the images showing exactly what ⌘V pastes. Typing updates Que's text.
+    private static let textBoxHeight: CGFloat = 84
+    private static let textSectionHeight: CGFloat = 16 + 18 + 6 + textBoxHeight + 16
+    private let textTitleLabel = NSTextField(labelWithString: "")
+    private let clearTextButton = FirstMouseButton()
+    private let textScroll = NSScrollView()
+    private let textView = PreviewTextView()
+    private let textSeparator = NSBox()
+    /// The Text section is part of the layout. Stays on while its box is being edited even if emptied by typing.
+    private var showsText = false
+    private var isEditingText: Bool { firstResponder === textView }
+
     public var onClose: (() -> Void)?
     /// An Update GIF that failed after the preview closed (nobody is looking at the editor's own message).
     public var onEditFailedWhileClosed: (() -> Void)?
@@ -155,9 +167,96 @@ public final class DeckPreviewPanel: NSPanel {
         OverlayScrollers.enforce(on: scrollView)   // thin floating scroll bar; no track taking width
         scrollView.documentView = gridView
         contentContainer.addSubview(scrollView)
+        setupTextSection()
     }
 
-    public override var canBecomeKey: Bool { return false }
+    private func setupTextSection() {
+        textTitleLabel.attributedStringValue = NSAttributedString(string: "Text", attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .semibold),
+            .foregroundColor: NSColor.secondaryLabelColor])
+        contentContainer.addSubview(textTitleLabel)
+
+        clearTextButton.isBordered = false
+        clearTextButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(textStyle: .body))
+        clearTextButton.imagePosition = .imageOnly
+        clearTextButton.contentTintColor = .secondaryLabelColor
+        clearTextButton.toolTip = "Clear text from Que"
+        clearTextButton.setAccessibilityLabel("Clear text from Que")
+        clearTextButton.target = self
+        clearTextButton.action = #selector(clearTextClicked)
+        contentContainer.addSubview(clearTextButton)
+
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.font = NSFont.preferredFont(forTextStyle: .body)
+        textView.textColor = .labelColor
+        textView.drawsBackground = false
+        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.delegate = self
+        textView.setAccessibilityLabel("Text in Que")
+        textView.onEscape = { [weak self] in self?.close() }
+
+        textScroll.documentView = textView
+        textScroll.drawsBackground = false
+        textScroll.hasVerticalScroller = true
+        textScroll.autohidesScrollers = true
+        OverlayScrollers.enforce(on: textScroll)
+        textScroll.wantsLayer = true
+        textScroll.layer?.cornerRadius = 8
+        textScroll.layer?.cornerCurve = .continuous
+        textScroll.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+        contentContainer.addSubview(textScroll)
+
+        textSeparator.boxType = .separator
+        contentContainer.addSubview(textSeparator)
+    }
+
+    @objc private func clearTextClicked() {
+        makeFirstResponder(nil)
+        queueManager?.clearText()   // the text observer calls refreshText()
+    }
+
+    /// Lays out the Text section (when shown) right under the header; its separator sits above the images, if any.
+    private func layoutTextSection(top: CGFloat, width: CGFloat, hasImages: Bool) {
+        for view in [textTitleLabel, clearTextButton, textScroll] as [NSView] { view.isHidden = !showsText }
+        textSeparator.isHidden = !showsText || !hasImages
+        guard showsText else { return }
+        textTitleLabel.sizeToFit()
+        let rowMid = top - 16 - 9
+        textTitleLabel.frame.origin = NSPoint(x: Self.inset, y: (rowMid - textTitleLabel.frame.height / 2).rounded())
+        clearTextButton.frame = NSRect(x: width - Self.inset - 22, y: rowMid - 11, width: 22, height: 22)
+        let boxTop = top - 16 - 18 - 6
+        textScroll.frame = NSRect(x: Self.inset, y: boxTop - Self.textBoxHeight, width: width - Self.inset * 2, height: Self.textBoxHeight)
+        textView.frame.size.width = textScroll.contentSize.width
+        textSeparator.frame = NSRect(x: 0, y: top - Self.textSectionHeight - 1, width: width, height: 1)
+    }
+
+    /// Text changed (a new bit, an edit, a clear): show it, and grow or shrink the panel when the section comes or goes.
+    public func refreshText() {
+        guard isVisible, !isClosing, editor == nil, let qm = queueManager else { return }
+        if textView.string != qm.text {
+            let selection = textView.selectedRange()
+            textView.string = qm.text
+            let length = (qm.text as NSString).length
+            textView.setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
+        }
+        let wanted = qm.hasText || (showsText && isEditingText)
+        guard wanted != showsText else { return }
+        showsText = wanted
+        if qm.isCompletelyEmpty && !showsText { close(); return }
+        resize(to: layout(for: qm.items), rebuildingGrid: false)
+    }
+
+    // Typing in the text box needs a key window; Que still never becomes the active app (non-activating panel).
+    public override var canBecomeKey: Bool { return showsText }
     public override var canBecomeMain: Bool { return false }
 
     private func applyLook() {
@@ -187,6 +286,7 @@ public final class DeckPreviewPanel: NSPanel {
         let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
         guard let hit = content.hitTest(point) else { return false }
         if hit !== gridView && hit.isDescendant(of: gridView) { return true }   // a thumbnail or its ✕
+        if hit.isDescendant(of: textScroll) || hit === clearTextButton { return true }
         if let editor = editor, hit.isDescendant(of: editor) { return true }
         return hit === selectButton || hit === removeButton || hit === makeGIFButton || hit.isDescendant(of: secondsControl)
     }
@@ -225,10 +325,11 @@ public final class DeckPreviewPanel: NSPanel {
         let scrolls = rows > 4
         let extras = showHeaders ? CGFloat(groups.count) * Self.sectionHeaderHeight + CGFloat(groups.count - 1) * Self.sectionGap : 0
         let visibleRows: CGFloat = scrolls ? 4.5 : CGFloat(rows)
-        let gridHeight = visibleRows * Self.tile + (ceil(visibleRows) - 1) * Self.gap + Self.inset * 2 + extras
+        let gridHeight = count == 0 ? 0 : visibleRows * Self.tile + (ceil(visibleRows) - 1) * Self.gap + Self.inset * 2 + extras
         // Overlay scroll bars float over the grid's 16pt margin, so no width is reserved for them.
         let width = CGFloat(columns) * Self.tile + CGFloat(columns - 1) * Self.gap + Self.inset * 2
-        let height = Self.headerHeight + 1 + gridHeight + (showsFooter ? Self.footerHeight + 1 : 0)
+        let textHeight = showsText ? Self.textSectionHeight + (count == 0 ? 0 : 1) : 0
+        let height = Self.headerHeight + 1 + textHeight + gridHeight + (showsFooter ? Self.footerHeight + 1 : 0)
         return Layout(columns: columns, rows: rows, size: NSSize(width: width, height: height),
                       gridHeight: gridHeight, scrolls: scrolls)
     }
@@ -269,6 +370,7 @@ public final class DeckPreviewPanel: NSPanel {
         titleLabel.frame = NSRect(x: Self.inset, y: blockTop - titleH, width: textWidth, height: titleH)
         subtitleLabel.frame = NSRect(x: Self.inset, y: blockTop - titleH - 2 - subH, width: textWidth, height: subH)
         separator.frame = NSRect(x: 0, y: headerTop - Self.headerHeight - 1, width: size.width, height: 1)
+        layoutTextSection(top: headerTop - Self.headerHeight - 1, width: size.width, hasImages: !(queueManager?.isEmpty ?? true))
         let footerH = showsFooter ? Self.footerHeight + 1 : 0
         scrollView.frame = NSRect(x: 0, y: footerH, width: size.width, height: layout.gridHeight)
         for view in [footerSeparator, secondsControl, makeGIFButton] as [NSView] { view.isHidden = !showsFooter }
@@ -360,9 +462,10 @@ public final class DeckPreviewPanel: NSPanel {
         let selected = selectedIDs.count
         subtitleLabel.stringValue = selected > 0
             ? "\(selected) of \(total) selected"
-            : "\(total) in Que"
+            : total == 0 ? "Text in Que" : "\(total) in Que"
         selectButton.title = (selected == total && total > 0) ? "Select None" : "Select All"
         selectButton.sizeToFit()
+        selectButton.isHidden = total == 0
         removeButton.isHidden = selected == 0
         let what = selected == 1 ? "1 image" : "\(selected) images"
         removeButton.toolTip = "Remove \(what) from Que"
@@ -370,7 +473,7 @@ public final class DeckPreviewPanel: NSPanel {
     }
 
     private func headerButtonsWidth() -> CGFloat {
-        selectButton.frame.width + (removeButton.isHidden ? 0 : 22 + 10)
+        (selectButton.isHidden ? 0 : selectButton.frame.width) + (removeButton.isHidden ? 0 : 22 + 10)
     }
 
     private func layoutHeaderButtons(panelWidth: CGFloat, headerTop: CGFloat) {
@@ -453,8 +556,11 @@ public final class DeckPreviewPanel: NSPanel {
 
     /// Opens by growing out of the pill's left corner into the full preview.
     public func open(from sourceRect: NSRect, queueManager: DeckQueueManager, onClose: (() -> Void)? = nil) {
-        guard !queueManager.isEmpty else { return }
+        guard !queueManager.isCompletelyEmpty else { return }
         self.queueManager = queueManager
+        showsText = queueManager.hasText
+        textView.string = queueManager.text
+        textView.undoManager?.removeAllActions()
         self.onClose = onClose
         isClosing = false
         removeEditor()
@@ -507,7 +613,7 @@ public final class DeckPreviewPanel: NSPanel {
     /// Re-syncs the grid with the queue (new copy, ✕ delete, clear). Closes if the deck is empty.
     public func refresh() {
         guard isVisible, !isClosing else { return }
-        guard let qm = queueManager, !qm.isEmpty else {
+        guard let qm = queueManager, !qm.isCompletelyEmpty || (showsText && isEditingText) else {
             close()
             return
         }
@@ -1056,5 +1162,11 @@ final class AppearanceTrackingView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         onAppearanceChange?()
+    }
+}
+
+extension DeckPreviewPanel: NSTextViewDelegate {
+    public func textDidChange(_ notification: Notification) {
+        queueManager?.setText(textView.string)   // ⌘V pastes the edited text (the clipboard follows while it's Que's)
     }
 }

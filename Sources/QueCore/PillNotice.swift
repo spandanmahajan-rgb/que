@@ -184,6 +184,13 @@ public extension PillNotice {
                    tone: .error, duration: 5)
     }
 
+    /// Text copied with ⌘C twice. From the second bit on, the clipboard holds all of them.
+    static func textJoined(count: Int) -> PillNotice {
+        count == 1
+            ? PillNotice("Text joined Que", detail: "⌘C twice on more text to add it.", tone: .success, duration: 3)
+            : PillNotice("\(count) bits of text in Que", detail: "⌘V pastes them together.", tone: .success, duration: 3)
+    }
+
     /// At `DeckQueueManager.capacity`: new images are turned away until the user clears Que.
     static func queFull() -> PillNotice {
         PillNotice("Que is full", detail: "Clear Que to add more.", tone: .warning, duration: 4)

@@ -143,7 +143,7 @@ public final class DeckControlCenterState: ObservableObject {
     }
 
     public func clearDeck() {
-        queueManager?.clear()
+        queueManager?.clearAll()
         refresh()
     }
 
@@ -702,6 +702,8 @@ public struct DeckControlCenterView: View {
     static func gestureGuide(doubleTap: Bool) -> [GuideItem] { [
         GuideItem(id: "collect", symbol: "doc.on.doc", title: "Collect Images", badge: "⌘ C",
                   description: "Copy any image from a browser, Finder or a design app (right-click › Copy Image, or ⌘C). It joins Que."),
+        GuideItem(id: "text", symbol: "text.cursor", title: "Collect Text", badge: "⌘ C C",
+                  description: "Hold the Command key (⌘) and tap C twice on any text. It joins Que, and a blinking text cursor shows on Que. Do the same on other parts of the page, then press ⌘V once to paste them all, one under the other. Open the preview to read or edit the text. A single ⌘C stays a normal copy."),
         GuideItem(id: "screenshots", symbol: "camera.viewfinder", title: "Screenshots", badge: "⌘ ⇧ 4",
                   description: "Take a screenshot as usual. It joins Que instead of landing on your desktop. Que hides while you choose the area."),
         GuideItem(id: "boards", symbol: "rectangle.stack", title: "Pinterest Boards", badge: "Link",
@@ -716,9 +718,9 @@ public struct DeckControlCenterView: View {
                     : "Hold the Option key (⌥) and Que jumps under your pointer. Drag it onto Slides, Keynote, Figma or a chat like WhatsApp and let go: all your images land at once."),
         GuideItem(id: "grid", symbol: "square.grid.2x2", title: "Preview Grid", badge: doubleTap ? "⌃⌃ + Click" : "⌥ + Click",
                   description: (doubleTap ? "Tap the Control key (⌃) twice, then click Que to see everything in it." : "Hold the Option key (⌥) and click Que to see everything in it.")
-                    + " Click images to select them (⇧-click selects a range), then drag them out or remove them with the trash button. Dragging copies them; they stay in Que."),
+                    + " Click images to select them (⇧-click selects a range), then drag them out or remove them with the trash button. Dragging copies them; they stay in Que. Collected text shows at the top: click it to edit what ⌘V pastes."),
         GuideItem(id: "shake", symbol: QueSymbol.shake, title: "Shake to Clear", badge: "Shake",
-                  description: "Move the pointer quickly left and right a few times to clear Que."),
+                  description: "Move the pointer quickly left and right a few times to clear Que, images and text."),
         GuideItem(id: "messages", symbol: "text.bubble", title: "Que Messages", badge: nil,
                   description: doubleTap
                     ? "Que grows to show what's happening, like a board being added. When a message offers two choices, tap the Control key (⌃) twice, then click Que for the first, or click and hold for the second."
@@ -741,7 +743,7 @@ public struct DeckControlCenterView: View {
         GuideItem(id: "menu", symbol: "menubar.rectangle", title: "Quick Menu", badge: "Right-click",
                   description: "Right-click the menu bar icon to copy, clear, pause, check for updates, report a problem or quit without opening this panel."),
         GuideItem(id: "privacy", symbol: "lock", title: "Privacy", badge: nil,
-                  description: "Copies from password managers are ignored. Images stay in a private temporary folder, never in your own folders, and Que empties when you quit."),
+                  description: "Copies from password managers are ignored. Images stay in a private temporary folder, never in your own folders. Collected text is only kept in memory. Que empties when you quit."),
     ] }
 
     /// Expand/collapse motion for a guide row; a plain fade when Reduce Motion is on.

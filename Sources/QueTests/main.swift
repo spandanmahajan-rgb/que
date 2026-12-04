@@ -823,6 +823,54 @@ func testConcealedClipboardIsSkipped() {
     print("✅ testConcealedClipboardIsSkipped passed!")
 }
 
+/// ⌘C twice collects text: a single copy doesn't, a third quick tap doesn't add it again, files and images don't count,
+/// and from the second bit on the clipboard holds everything collected (marked as Que's own). Edits follow onto the
+/// clipboard only while it's still Que's. A drop keeps the text; Clear Que and shake (clearAll) remove it.
+func testDoubleCopyCollectsText() {
+    print("Running testDoubleCopyCollectsText...")
+    let c = TextCollector()
+    assert(!c.isDoubleCopy(text: "Top", at: 0), "A single copy is an ordinary copy")
+    assert(c.isDoubleCopy(text: "Top", at: 0.3), "Twice within 0.6 s counts")
+    assert(!c.isDoubleCopy(text: "Top", at: 0.5), "A third quick tap doesn't count again")
+    assert(!c.isDoubleCopy(text: "Bottom", at: 5) && !c.isDoubleCopy(text: "Bottom", at: 5.8), "Too slow is two ordinary copies")
+    assert(!c.isDoubleCopy(text: "  ", at: 9) && !c.isDoubleCopy(text: "  ", at: 9.1), "Blank text never counts")
+
+    let queueManager = DeckQueueManager()
+    defer { queueManager.cleanup() }
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.que.tests.\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+    let watcher = ClipboardWatcher(queueManager: queueManager, pasteboard: pasteboard)
+    var notices: [String] = []
+    watcher.onNotice = { notices.append($0.message) }
+    func copy(_ text: String, file: Bool = false) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        if file { pasteboard.setPropertyList(["/tmp/\(text)"], forType: .init("NSFilenamesPboardType")) }
+        watcher.checkForNewClipboardContent()
+    }
+    copy("first part"); copy("first part")
+    assert(queueManager.text == "first part" && notices == ["Text joined Que"], "Double copy joins Que")
+    copy("photo.png", file: true); copy("photo.png", file: true)
+    assert(queueManager.textBits == 1, "A file copied twice isn't text")
+    copy("last part\n"); copy("last part\n")
+    assert(pasteboard.string(forType: .string) == "first part\nlast part", "⌘V pastes both, one per line")
+    watcher.checkForNewClipboardContent()
+    assert(queueManager.textBits == 2 && notices.last == "2 bits of text in Que", "Que's own write isn't read again")
+    assert(queueManager.isEmpty && !queueManager.isCompletelyEmpty, "Text never becomes an image in Que")
+
+    queueManager.setText("first part, edited")
+    assert(pasteboard.string(forType: .string) == "first part, edited", "An edit follows onto the clipboard")
+    copy("something else")
+    queueManager.setText("edited again")
+    assert(pasteboard.string(forType: .string) == "something else", "An edit never overwrites a newer copy")
+
+    queueManager.clear()
+    assert(queueManager.hasText, "A drop (clear) keeps the text")
+    queueManager.clearAll()
+    assert(queueManager.isCompletelyEmpty && queueManager.textBits == 0, "Clear Que and shake remove the text")
+    print("✅ testDoubleCopyCollectsText passed!")
+}
+
 /// Every SF Symbol named in Que's code must exist on macOS 13 (Que's minimum): a missing symbol draws nothing, which
 /// left Shake to Clear's icon empty for a user on an older macOS. Newer symbols need a runtime fallback (`QueSymbol`).
 /// Checked against macOS's own symbol list, from the source files (run from the repo root; skips if either is missing).
@@ -1496,6 +1544,7 @@ testUpdateSeal()
 testReleaseNotesAsBullets()
 testProblemReport()
 testConcealedClipboardIsSkipped()
+testDoubleCopyCollectsText()
 testPasteboardWriterPayload()
 testDragPasteboard()
 testHUDPanelLifecycle()
