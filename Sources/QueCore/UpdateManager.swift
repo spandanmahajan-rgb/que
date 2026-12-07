@@ -9,7 +9,7 @@ import Foundation
 public final class UpdateManager {
     public static let shared = UpdateManager()
 
-    public static let currentVersion = "2.14.0"
+    public static let currentVersion = "2.14.1"
     public static let repoOwner = "spandanmahajan-rgb"
     public static let repoName = "que"
 

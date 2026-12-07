@@ -36,7 +36,7 @@ public final class DeckQueueManager {
 
     // MARK: - Text (⌘C twice). In memory only, never on disk. `isEmpty`/`count` stay about images.
 
-    /// Everything ⌘V pastes, one bit per line. The user can edit it freely in the preview.
+    /// Everything ⌘V pastes, a blank line between bits. The user can edit it freely in the preview.
     public private(set) var text = ""
     /// Bits added since the text was last cleared (edits don't change it).
     public private(set) var textBits = 0
@@ -50,7 +50,7 @@ public final class DeckQueueManager {
 
     public func appendText(_ bit: String) {
         let trimmed = bit.trimmingCharacters(in: .newlines)
-        text = text.isEmpty ? trimmed : text + "\n" + trimmed
+        text = text.isEmpty ? trimmed : text + "\n\n" + trimmed
         textBits += 1
         textObservers.forEach { $0() }
     }

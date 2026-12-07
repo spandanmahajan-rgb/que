@@ -853,7 +853,7 @@ func testDoubleCopyCollectsText() {
     copy("photo.png", file: true); copy("photo.png", file: true)
     assert(queueManager.textBits == 1, "A file copied twice isn't text")
     copy("last part\n"); copy("last part\n")
-    assert(pasteboard.string(forType: .string) == "first part\nlast part", "⌘V pastes both, one per line")
+    assert(pasteboard.string(forType: .string) == "first part\n\nlast part", "⌘V pastes both, a blank line between them")
     watcher.checkForNewClipboardContent()
     assert(queueManager.textBits == 2 && notices.last == "2 bits of text in Que", "Que's own write isn't read again")
     assert(queueManager.isEmpty && !queueManager.isCompletelyEmpty, "Text never becomes an image in Que")

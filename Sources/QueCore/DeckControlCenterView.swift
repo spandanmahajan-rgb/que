@@ -703,7 +703,7 @@ public struct DeckControlCenterView: View {
         GuideItem(id: "collect", symbol: "doc.on.doc", title: "Collect Images", badge: "⌘ C",
                   description: "Copy any image from a browser, Finder or a design app (right-click › Copy Image, or ⌘C). It joins Que."),
         GuideItem(id: "text", symbol: "text.cursor", title: "Collect Text", badge: "⌘ C C",
-                  description: "Hold the Command key (⌘) and tap C twice on any text. It joins Que, and a blinking text cursor shows on Que. Do the same on other parts of the page, then press ⌘V once to paste them all, one under the other. Open the preview to read or edit the text. A single ⌘C stays a normal copy."),
+                  description: "Hold the Command key (⌘) and tap C twice on any text. It joins Que, and a blinking text cursor shows on Que. Do the same on other parts of the page, then press ⌘V once to paste them all, with a blank line between each. Open the preview to read or edit the text. A single ⌘C stays a normal copy."),
         GuideItem(id: "screenshots", symbol: "camera.viewfinder", title: "Screenshots", badge: "⌘ ⇧ 4",
                   description: "Take a screenshot as usual. It joins Que instead of landing on your desktop. Que hides while you choose the area."),
         GuideItem(id: "boards", symbol: "rectangle.stack", title: "Pinterest Boards", badge: "Link",

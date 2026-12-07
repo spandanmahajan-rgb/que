@@ -38,7 +38,7 @@ Designers, researchers, and creators gathering visual references suffer from con
 | Feature | Gesture / Trigger | Description |
 | :--- | :--- | :--- |
 | **Collect Images** | `⌘C` or Right-Click Copy | Automatically intercepts copied images from web browsers, Finder, and desktop apps. |
-| **Collect Text** | Hold `⌘`, tap `C` twice | Text copied twice within 0.6 s joins Que (a single `⌘C` stays a normal copy). A blinking text cursor shows on the badge; `⌘V` pastes every bit, one per line. Read and edit it at the top of the Preview Grid. Kept in memory only. |
+| **Collect Text** | Hold `⌘`, tap `C` twice | Text copied twice within 0.6 s joins Que (a single `⌘C` stays a normal copy). A blinking text cursor shows on the badge; `⌘V` pastes every bit, with a blank line between them. Read and edit it at the top of the Preview Grid. Kept in memory only. |
 | **Screenshots** | `⌘⇧3` / `⌘⇧4` / `⌘⇧5` | Directly ingests newly taken desktop screenshots into Que without desktop clutter. Que hides itself while the screenshot overlay is open (⌘⇧4 / ⌘⇧5), but stays visible in screen shares. |
 | **Pinterest to GIF** | Copy Pin URL (`⌘C`) | Detects Pinterest video pin URLs, extracts the MP4/HLS stream, clips up to 4s, converts to high-framerate looping GIF, and queues it. While a video or pin is on its way, Que says so ("Making a GIF / Saving it a spot in Que.") and its dot turns grey and hops until it lands; failures are announced. |
 | **Pinterest Boards** | Copy a board link | Que offers the board ("48 pins in “Board”"). `⌥ + Click` opens a picker to choose pins; `⌥ + Click and hold` adds its pins to Que (skipping any already there). Public boards only; up to 100 at a time, "Load More Pins" for the rest. Copying the same board again within 30 minutes reuses what Que already loaded. When Pinterest says to wait, Que waits (answering board and pin links itself) instead of asking again. |
@@ -223,7 +223,7 @@ The entire build, codesigning, packaging, git tagging, and GitHub release is aut
 
 ## 7. Current Project State & Ongoing Discussions
 
-* **Current Released Version**: **v2.14.0**
+* **Current Released Version**: **v2.14.1**
 * **Repository**: `spandanmahajan-rgb/que` (renamed from `cursor-deck`; GitHub redirects the old address)
 * **Under Discussion**: nothing open right now.
 
