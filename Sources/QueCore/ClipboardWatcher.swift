@@ -30,13 +30,13 @@ public final class ClipboardWatcher {
 
     /// Starts tracking one job. Its ticket must end with `.added`, `.failed` (shows a message) or `.cancelled` (quiet,
     /// e.g. Que was cleared or paused meanwhile); a ticket dropped without ending counts as failed.
-    private func beginWork(isVideo: Bool) -> WorkTicket {
+    private func beginWork(isVideo: Bool, failure: PillNotice? = nil) -> WorkTicket {
         activeJobs += 1
         if isVideo { onNotice?(.makingGIF()) }
         return WorkTicket(isVideo: isVideo) { [weak self] outcome, isVideo in
             guard let self = self else { return }
             // Message first, so an empty Que shows it instead of disappearing for a moment in between.
-            if outcome == .failed { self.onNotice?(isVideo ? .gifFailed() : .pinFailed()) }
+            if outcome == .failed { self.onNotice?(failure ?? (isVideo ? .gifFailed() : .pinFailed())) }
             self.activeJobs = max(0, self.activeJobs - 1)
         }
     }
@@ -175,7 +175,9 @@ public final class ClipboardWatcher {
         cancelPendingRetries()
         pendingRetryChangeCount = currentCount
 
-        let retryDelays: [TimeInterval] = [0.035, 0.080, 0.150, 0.280, 0.450]
+        // The later steps are for apps that announce a copy first and deliver the image seconds later (big images,
+        // Universal Clipboard): giving up at 450 ms lost those for good.
+        let retryDelays: [TimeInterval] = [0.035, 0.080, 0.150, 0.280, 0.450, 1, 2, 4, 8]
         for (index, delay) in retryDelays.enumerated() {
             let isLast = index == retryDelays.count - 1
             let workItem = DispatchWorkItem { [weak self] in
@@ -337,7 +339,7 @@ public final class ClipboardWatcher {
             }
         }
 
-        // 8. Pinterest Links & Direct Video URLs
+        // 8. Pinterest Links, Direct Video and GIF URLs
         if let urlString = extractURLStringFromPasteboard() {
             // A whole board: hand it to the board importer, which offers it in the pill (nothing is added yet).
             if let board = PinterestBoardResolver.shared.boardReference(from: urlString) {
@@ -347,7 +349,7 @@ public final class ClipboardWatcher {
                 return true
             }
             let isPin = PinterestMediaResolver.shared.isPinterestURL(urlString)
-            if (isPin || isDirectVideoURL(urlString)) && queueManager.isFull {
+            if (isPin || isDirectVideoURL(urlString) || directGIFURL(urlString) != nil) && queueManager.isFull {
                 lastProcessedChangeCount = changeCount
                 cancelPendingRetries()
                 queueManager.onFull?()
@@ -362,6 +364,12 @@ public final class ClipboardWatcher {
                 lastProcessedChangeCount = changeCount
                 cancelPendingRetries()
                 handleDirectVideoURL(urlString)
+                return true
+            } else if let gif = directGIFURL(urlString) {
+                lastProcessedChangeCount = changeCount
+                cancelPendingRetries()
+                onNotice?(.gettingGIF())
+                downloadAndAddImage(gif, ticket: beginWork(isVideo: false, failure: .gifLinkFailed()))
                 return true
             }
         }
@@ -400,6 +408,13 @@ public final class ClipboardWatcher {
         }
         let ext = url.pathExtension.lowercased()
         return supportedVideoExtensions.contains(ext)
+    }
+
+    /// "Copy Image Address" on a GIF. Only .gif: a copied still-image address stays an ordinary link.
+    private func directGIFURL(_ string: String) -> URL? {
+        guard let url = URL(string: string), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.pathExtension.lowercased() == "gif" else { return nil }
+        return url
     }
 
     /// WebM is still recognised (so the user gets an answer) but can't be converted: AVFoundation doesn't decode it
@@ -576,8 +591,12 @@ public final class ClipboardWatcher {
 
     private func downloadAndAddImage(_ remoteURL: URL, ticket: WorkTicket) {
         let gen = generation
+        let maxBytes = 60 * 1024 * 1024
+        var sizeObservation: NSKeyValueObservation?
         let task = downloadSession.dataTask(with: remoteURL) { [weak self] data, response, error in
-            guard let data = data, error == nil, !data.isEmpty, data.count <= 60 * 1024 * 1024 else {
+            sizeObservation?.invalidate()
+            sizeObservation = nil
+            guard let data = data, error == nil, !data.isEmpty, data.count <= maxBytes else {
                 ticket.finish(.failed); return
             }
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -590,6 +609,9 @@ public final class ClipboardWatcher {
                 guard let self = self else { ticket.finish(.cancelled); return }
                 self.finishJob(ticket, gen: gen, data: data, ext: ext)
             }
+        }
+        sizeObservation = task.observe(\.countOfBytesReceived, options: [.new]) { t, _ in
+            if t.countOfBytesReceived > maxBytes { t.cancel() }
         }
         track(task)
         task.resume()

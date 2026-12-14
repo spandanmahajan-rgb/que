@@ -113,6 +113,21 @@ public final class DeckQueueManager {
             purgeStaleSessions(in: Self.legacySharedBaseDirectory)
             purgeStaleSessions(in: Self.legacyCursorDeckDirectory)   // the folder CursorDeck 1.x used
         }
+
+        let timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] timer in
+            if let self = self { self.keepAlive() } else { timer.invalidate() }
+        }
+        timer.tolerance = 600
+    }
+
+    /// macOS deletes temp files unused for 3 days (nightly), which left a count with no images behind it. Marks Que's
+    /// files as just used, and drops any item whose image is already gone.
+    public func keepAlive() {
+        for item in items {
+            utimes(item.fileURL.path, nil)
+            if let source = item.sourceVideoURL, owns(source) { utimes(source.path, nil) }
+        }
+        remove(ids: Set(items.filter { !FileManager.default.fileExists(atPath: $0.exportURL.path) }.map(\.id)))
     }
 
     private static let legacySharedBaseDirectory = URL(fileURLWithPath: "/private/tmp/cursor-deck", isDirectory: true)

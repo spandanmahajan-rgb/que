@@ -194,6 +194,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            self?.queueManager.keepAlive()
             guard let self, self.isActive, !self.isDragging, !self.isDismissing, !self.isSuspended else { return }
             if !self.previewPanel.isVisible {
                 self.orderFrontRegardless()

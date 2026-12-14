@@ -1133,6 +1133,54 @@ func testCopiedVideoKeepsItsSource() {
     print("✅ testCopiedVideoKeepsItsSource passed!")
 }
 
+/// Image data delivered seconds after the copy still joins Que, and an item whose file macOS deleted leaves it.
+func testLateDataAndMissingFiles() {
+    print("Running testLateDataAndMissingFiles...")
+    let queueManager = DeckQueueManager()
+    defer { queueManager.cleanup() }
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.que.tests.\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+    let watcher = ClipboardWatcher(queueManager: queueManager, pasteboard: pasteboard)
+    pasteboard.declareTypes([.png], owner: nil)
+    watcher.checkForNewClipboardContent()
+    waitFor(1.2) { false }
+    assert(queueManager.isEmpty, "Nothing to add yet")
+    pasteboard.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png)
+    waitFor(5) { !queueManager.isEmpty }
+    assert(queueManager.count == 1, "Late data still joins Que")
+
+    queueManager.keepAlive()
+    assert(queueManager.count == 1, "A file that is there stays")
+    try? FileManager.default.removeItem(at: queueManager.items[0].fileURL)
+    queueManager.keepAlive()
+    assert(queueManager.isEmpty, "A deleted file leaves no count behind")
+    print("✅ testLateDataAndMissingFiles passed!")
+}
+
+/// A copied .gif address is fetched into Que; a still-image address is left alone.
+func testGIFLinks() {
+    print("Running testGIFLinks...")
+    let queueManager = DeckQueueManager()
+    defer { queueManager.cleanup() }
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.que.tests.\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+    let watcher = ClipboardWatcher(queueManager: queueManager, pasteboard: pasteboard)
+    var notices: [String] = []
+    watcher.onNotice = { notices.append($0.message) }
+    func copy(_ link: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(link, forType: .string)
+        watcher.checkForNewClipboardContent()
+    }
+    copy("https://que.invalid/still.jpg")
+    assert(notices.isEmpty, "A still-image address is just a link")
+    copy("https://que.invalid/spin.GIF?cid=1")
+    assert(notices == ["Getting this GIF"], "A GIF address is picked up")
+    waitFor { notices.count == 2 }
+    assert(notices.last == "This GIF couldn't join Que" && queueManager.isEmpty, "A dead link says so, as a GIF")
+    print("✅ testGIFLinks passed!")
+}
+
 /// Stream-only pins: Que downloads the stream's one-file rendition like an MP4 (fast, and kept for the GIF editor);
 /// streams split into pieces, or encrypted, still go the real-time way.
 func testStreamOnlyPinsBecomeFiles() {
@@ -1527,6 +1575,8 @@ func testGIFSegmentEditingEndToEnd() {
 
 testGIFSegmentSelection()
 testCopiedVideoKeepsItsSource()
+testGIFLinks()
+testLateDataAndMissingFiles()
 testStreamOnlyPinsBecomeFiles()
 testTimelineInteractions()
 testSlideshowGIF()

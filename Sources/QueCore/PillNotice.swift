@@ -174,6 +174,15 @@ public extension PillNotice {
         PillNotice("Getting this pin", detail: "It's up next.", tone: .neutral, duration: 3)
     }
 
+    static func gettingGIF() -> PillNotice {
+        PillNotice("Getting this GIF", detail: "It's up next.", tone: .neutral, duration: 3)
+    }
+
+    static func gifLinkFailed() -> PillNotice {
+        PillNotice("This GIF couldn't join Que", detail: "Right-click the GIF and copy its image address again.",
+                   tone: .error, duration: 5)
+    }
+
     /// An edited GIF couldn't be made after the preview had closed (the old GIF is still in Que).
     static func gifEditFailed() -> PillNotice {
         PillNotice("This GIF couldn't be updated", detail: "It's unchanged. \(QueControls.clickPhrase) Que to try again.", tone: .error, duration: 5)

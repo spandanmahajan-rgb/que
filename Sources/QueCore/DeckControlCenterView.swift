@@ -711,7 +711,7 @@ public struct DeckControlCenterView: View {
                     ? "Copy a public Pinterest board link and Que offers to add it. Tap the Control key (⌃) twice, then click Que to pick pins, or click and hold to add them all (up to 100). Pins already in Que are skipped."
                     : "Copy a public Pinterest board link and Que offers to add it. Hold the Option key (⌥) and click Que to pick pins, or click and hold to add them all (up to 100). Pins already in Que are skipped."),
         GuideItem(id: "videos", symbol: "film.stack", title: "Videos to GIF", badge: "Link",
-                  description: "Copy a Pinterest video pin, a link ending in .mp4 or .mov, or a video file in Finder. Que turns it into a short looping GIF. To pick a different moment, open the preview, point at the GIF and click the pencil. YouTube isn't supported."),
+                  description: "Copy a Pinterest video pin, a link ending in .mp4 or .mov, or a video file in Finder. Que turns it into a short looping GIF. To pick a different moment, open the preview, point at the GIF and click the pencil. For a GIF on a web page, right-click it and choose Copy Image Address; it joins Que still moving. YouTube isn't supported."),
         GuideItem(id: "drop", symbol: "arrow.down.doc", title: "Drop on Slides", badge: doubleTap ? "⌃⌃ + Drag" : "⌥ + Drag",
                   description: doubleTap
                     ? "Tap the Control key (⌃) twice and Que sticks to your pointer (its dot glows). Drag it onto Slides, Keynote, Figma or a chat like WhatsApp and let go: all your images land at once. To send Que back without dropping, tap the Control key twice again."
