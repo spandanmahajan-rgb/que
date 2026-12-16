@@ -1,0 +1,63 @@
+QUE: HOW TO INSTALL
+===================
+
+Que is a small Mac app that collects the pictures you copy and lets you
+drop them all at once. This takes about one minute.
+
+You need a Mac with macOS 13 (Ventura) or newer.
+
+
+STEP 1. Put Que in your Applications folder
+-------------------------------------------
+In the window you are looking at, drag the Que icon on top of the
+Applications folder. Let go. Que is now installed.
+
+
+STEP 2. Open Que
+----------------
+Open the Applications folder (click Finder, then Applications in the
+left list). Double-click Que.
+
+The first time, your Mac says:  "Que" Not Opened.
+This is normal. It only means Que doesn't come from the App Store.
+Click Done. Que is safe to open, and you only do this once.
+
+
+STEP 3. Tell your Mac it's okay (one time only)
+-----------------------------------------------
+1. Click the Apple logo at the top left of your screen, then System Settings.
+2. Click Privacy & Security in the list on the left.
+3. Scroll all the way down. You will see a message about "Que" and a
+   button called Open Anyway. Click it.
+4. Type your Mac password or use Touch ID if it asks.
+5. Click Open.
+
+Que opens. From now on it opens normally.
+
+
+STEP 4. Say hello to Que
+------------------------
+A small Que icon now sits at the top right of your screen (the menu bar).
+A short tour shows you around. Que also opens by itself when you log in.
+
+
+HOW TO USE IT
+-------------
+1. Copy pictures the way you always do (right-click, then Copy Image, or
+   press Command + C). Que appears next to your pointer and counts them.
+2. Tap the Control key (^) two times quickly. Que sticks under your pointer.
+3. Drag Que onto a Google Slides page, Keynote, Figma, Slack or WhatsApp
+   and let go. Every picture lands at once.
+
+To empty Que, shake your pointer back and forth.
+
+
+WHEN YOU ARE DONE
+-----------------
+You can close this window. To tidy up, drag the "Que" disk icon from your
+desktop to the Trash, or right-click it and choose Eject.
+
+
+STUCK?
+------
+Tips and a how-to page:  https://work.spandanmahajan.com/que

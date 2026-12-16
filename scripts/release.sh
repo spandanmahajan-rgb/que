@@ -59,6 +59,7 @@ echo "Building DMG..."
 rm -rf .dmg_staging && mkdir -p .dmg_staging
 cp -R Que.app .dmg_staging/
 ln -s /Applications .dmg_staging/Applications
+cp "packaging/How to install Que.txt" .dmg_staging/   # plain instructions for people who have never installed a Mac app
 # Fixed name (no version) so https://github.com/spandanmahajan-rgb/que/releases/latest/download/Que.dmg always works.
 rm -f Que.dmg
 hdiutil create -volname "Que" -srcfolder .dmg_staging -ov -format UDZO Que.dmg
