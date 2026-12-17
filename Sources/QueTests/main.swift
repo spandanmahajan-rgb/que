@@ -670,26 +670,29 @@ func testCallStyleWording() {
     print("✅ testCallStyleWording passed!")
 }
 
-func testSnowPlaysOnce() {
-    print("Running testSnowPlaysOnce...")
+func testSnowPlaysOnceADay() {
+    print("Running testSnowPlaysOnceADay...")
     let saved = UserDefaults.standard.object(forKey: SnowView.doneKey), savedEnd = SnowView.seasonEnds
     defer { UserDefaults.standard.set(saved, forKey: SnowView.doneKey); SnowView.seasonEnds = savedEnd }
     SnowView.seasonEnds = Date.distantFuture
     UserDefaults.standard.removeObject(forKey: SnowView.doneKey)
     let snow = SnowView(frame: NSRect(x: 0, y: 0, width: 40, height: 28))
     snow.setCount(0)
-    assert(snow.isHidden && !UserDefaults.standard.bool(forKey: SnowView.doneKey), "An empty Que at launch doesn't end the snow")
+    assert(snow.isHidden && UserDefaults.standard.object(forKey: SnowView.doneKey) == nil, "An empty Que at launch doesn't end the snow")
     snow.setCount(3)
     assert(!snow.isHidden, "Images bring snow")
     snow.setCount(0)
-    assert(snow.isHidden && UserDefaults.standard.bool(forKey: SnowView.doneKey), "Clearing Que ends the season")
+    assert(snow.isHidden && UserDefaults.standard.object(forKey: SnowView.doneKey) != nil, "Clearing Que ends today's snow")
     snow.setCount(2)
-    assert(snow.isHidden, "Never again after that")
+    assert(snow.isHidden, "Not again today")
+    UserDefaults.standard.set(Date().addingTimeInterval(-86_400 * 1.5), forKey: SnowView.doneKey)
+    snow.setCount(1)
+    assert(!snow.isHidden, "It comes back the next day")
     UserDefaults.standard.removeObject(forKey: SnowView.doneKey)
     SnowView.seasonEnds = Date().addingTimeInterval(-1)
     snow.setCount(4)
     assert(snow.isHidden, "No snow after the season ends, even if it never played")
-    print("✅ testSnowPlaysOnce passed!")
+    print("✅ testSnowPlaysOnceADay passed!")
 }
 
 func testPinterestWaitIsRemembered() {
@@ -1637,7 +1640,7 @@ testWorkingIndicator()
 testControlDoubleTap()
 testCallStyleWording()
 testPinterestWaitIsRemembered()
-testSnowPlaysOnce()
+testSnowPlaysOnceADay()
 testSnapEndsWhenQueEmpties()
 testHoldAddsWholeBoard()
 testBoardPageParsing()

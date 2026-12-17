@@ -5,13 +5,13 @@
 import AppKit
 
 /// Winter: the badge fills with soft snow as images join Que (8 images = full), the count pressed into it in blue and
-/// the dot's light glowing through. Plays once: from the first image until Que is first cleared, then never again
-/// (`Que_winterSnowDone`), and not at all after 31 December 2026. Drawn pixel by pixel (a lit height field) into one layer, only while the snow is moving.
+/// the dot's light glowing through. Plays once a day: from the day's first image until Que is first cleared that day
+/// (`Que_winterSnowDay` holds that clear), and not at all after 31 December 2026. Drawn pixel by pixel (a lit height field) into one layer, only while the snow is moving.
 public final class SnowView: NSView {
-    public static let doneKey = "Que_winterSnowDone"
+    public static let doneKey = "Que_winterSnowDay"   // 2.16.0's once-ever "Que_winterSnowDone" is ignored
     /// The snow season ends at midnight on 31 December 2026 (local time), whether or not it has played.
     public static var seasonEnds = DateComponents(calendar: Calendar(identifier: .gregorian), year: 2027, month: 1, day: 1).date!
-    private static var isDone: Bool { UserDefaults.standard.bool(forKey: doneKey) || Date() >= seasonEnds }
+    private static var isDone: Bool { (UserDefaults.standard.object(forKey: doneKey) as? Date).map { Calendar.current.isDateInToday($0) } == true || Date() >= seasonEnds }
     private static let fullAt: CGFloat = 8
 
     /// Where the count and the dot sit, in this view's coordinates (set by DeckHUDView on layout).
@@ -60,7 +60,7 @@ public final class SnowView: NSView {
         count = n
         maskKey = ""
         if n > 0, !Self.isDone { hadSnow = true }
-        if n == 0, hadSnow { UserDefaults.standard.set(true, forKey: Self.doneKey); hadSnow = false }
+        if n == 0, hadSnow { UserDefaults.standard.set(Date(), forKey: Self.doneKey); hadSnow = false }
         guard !Self.isDone, n > 0 else {   // empty: the badge collapses anyway, so no need to watch it melt
             level = 0; velocity = 0; target = 0; stopLink(); isHidden = true
             return

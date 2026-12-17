@@ -57,7 +57,7 @@ Designers, researchers, and creators gathering visual references suffer from con
 | **Welcome Tour** | After installing from Que.dmg | A welcome window where the "que" logo forms itself (a dot falls in from above the window, lands in a "u" and its weight tumbles it into the q), then "Welcome to Que, you Quetie!", and a tour: copy, "How should Que come to you?" (hold the Option key, or tap the Control key twice), then practice pages that react to the real keys and pointer (call Que over, drag onto a slide, closer look, shake), ending with "Open Que", which opens the menu bar panel. Shown whenever a fresh copy is installed by hand (new or returning users), and once after the first update that has the choice (v2.8.0); never after other updates or on normal launches. Opens on the screen with the pointer. |
 | **In-App Auto Updater** | "Check for Updates..." | Background checks against GitHub Releases (at launch, hourly while running, and when the menu opens). The update window lists what's new as short bullets. A new version turns the small circle of the menu bar icon blue, and "Check for Updates…" becomes "Update to Que x…" in the Control Center and right-click menu; nothing pops up on its own. Installs with a passwordless in-place app replacement, only from this repo's releases and only when `Que.zip` carries a valid seal (`Que.zip.sig`, an Ed25519 signature made by `release.sh` with a key kept in the owner's Keychain; since v2.9.0). A copy running outside Applications opens the release page instead. |
 | **Accessibility** | System Settings → Accessibility → Display | Que follows Reduce motion (fades instead of movement), Reduce transparency (Que, the Preview Grid and the board picker turn solid) and Increase contrast (they get a clearly visible edge), live, without a relaunch. |
-| **Winter Surprise** | Automatic, once | A one-time December surprise on the badge (v2.16.0). It plays once, from the first image until Que is first cleared, and never after 31 December 2026. |
+| **Winter Surprise** | Automatic, once a day | A December surprise on the badge (v2.16.0). It plays once a day, from the day's first image until Que is first cleared that day, and never after 31 December 2026. |
 | **Room in Que** | Automatic | Que holds up to 200 images. At the limit new copies are turned away (nothing is deleted) and Que says "Que is full / Clear Que to add more." |
 
 ---
@@ -167,7 +167,7 @@ Sources/
 │   ├── DeckItem.swift                 # Data model (UUID, file URL, thumbnail, timestamp, dimensions)
 │   ├── CursorHUDPanel.swift           # 60fps cursor-following NSPanel, displayLink sync
 │   ├── DeckHUDView.swift              # Glass pill UI (black in dark mode, white in light mode, edge light), drag source coordinator, gestures
-│   ├── SnowView.swift                 # Winter surprise on the badge (once; ends 31 Dec 2026)
+│   ├── SnowView.swift                 # Winter surprise on the badge (once a day; ends 31 Dec 2026)
 │   ├── DeckPreviewPanel.swift         # Glass grid preview window (images and GIFs sections, thumbnails, delete buttons)
 │   ├── PasteboardWriter.swift         # Arms clipboard for multi-item chat paste (WhatsApp, Slack)
 │   ├── ClipboardWatcher.swift         # 80ms pasteboard poller with Async Retry Ladder & Smart Filter
@@ -226,7 +226,7 @@ The entire build, codesigning, packaging, git tagging, and GitHub release is aut
 
 ## 7. Current Project State & Ongoing Discussions
 
-* **Current Released Version**: **v2.16.0**
+* **Current Released Version**: **v2.16.1**
 * **Repository**: `spandanmahajan-rgb/que` (renamed from `cursor-deck`; GitHub redirects the old address)
 * **Under Discussion**: nothing open right now.
 
