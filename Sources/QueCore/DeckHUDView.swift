@@ -54,6 +54,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
     // Subviews
     private let dotView = NSView()
     private let countLabel = NSTextField(labelWithString: "0")
+    private let snowView = SnowView()   // winter, once: covers the glass, dot and count; under the ⌶ and notices
     /// ⌶ after the count while Que holds text (⌘C twice); in the count's place when there are no images.
     private let textIcon = IBeamView()
     private var textIconAfterCount: NSLayoutConstraint?
@@ -137,6 +138,10 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         countLabel.alignment = .center
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(countLabel)
+
+        snowView.frame = bounds
+        snowView.autoresizingMask = [.width, .height]
+        addSubview(snowView)
 
         // The text cursor macOS shows over text, blinking like a caret, so "Que holds text" reads at a glance.
         textIcon.isHidden = true
@@ -264,7 +269,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
             countLabel.layer?.add(transition, forKey: "lookFade")
         }
         layer?.backgroundColor = tint.cgColor
-        layer?.borderColor = hairline.cgColor
+        syncBorder()
         layer?.shadowColor = (dark ? NSColor.black : NSColor(red: 0.08, green: 0.08, blue: 0.16, alpha: 1)).cgColor
         layer?.shadowOpacity = dark ? 0.45 : 0.30
         visualEffectView.material = dark ? .hudWindow : .popover
@@ -276,6 +281,8 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         if activeNotice == nil { dotView.layer?.backgroundColor = idleDotColor.cgColor }
         bevel.isDark = dark
         bevel.needsDisplay = true
+        snowView.isDark = dark
+        snowView.glowColor = idleDotColor
         syncLight()
     }
 
@@ -353,6 +360,13 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         noticeClipView.layer?.cornerRadius = radius
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
         layoutShinePath()
+        snowView.countFrame = countLabel.frame
+        snowView.dotCenter = NSPoint(x: dotView.frame.midX, y: dotView.frame.midY)
+    }
+
+    /// The hairline rim is drawn above every sublayer, so it hides while snow covers the badge (the snow is the edge).
+    private func syncBorder() {
+        layer?.borderColor = (snowView.isHidden || activeNotice != nil ? hairline : .clear).cgColor
     }
 
     /// Tracking paused: the dot turns orange (green while active). A notice still shows its own tone colour.
@@ -366,6 +380,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
                 dotView.layer?.backgroundColor = idleDotColor.cgColor
                 setAccessibilityValue(countDescription)
             }
+            snowView.glowColor = idleDotColor
         }
     }
 
@@ -477,6 +492,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
                 dot.add(fade, forKey: "workFade")
                 dot.backgroundColor = idleDotColor.cgColor
             }
+            snowView.glowColor = idleDotColor
             if isWorking {
                 let motion: CAKeyframeAnimation
                 if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -521,9 +537,26 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         }
     }
 
+    /// The badge's own strong ease-out (arrive, pop, catch, settle): one place to retune how it feels.
+    static let settleCurve = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+
+    /// After the preview collapses into the badge: its glass is already in place, so only the dot and count fade in.
+    public func fadeInContents() {
+        let views: [NSView] = [dotView, countLabel, textIcon]
+        let finals = views.map { $0.alphaValue }
+        views.forEach { $0.alphaValue = 0 }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            context.timingFunction = DeckHUDView.settleCurve
+            for (view, final) in zip(views, finals) { view.animator().alphaValue = final }
+        }
+    }
+
     public func updateCount(_ count: Int, animateGlow: Bool = false) {
         countLabel.stringValue = "\(count)"
         countLabel.isHidden = count == 0   // an empty Que that's working shows just the dot
+        snowView.setCount(count)
+        syncBorder()
         setAccessibilityValue(countDescription)
         needsDisplay = true
 
@@ -564,8 +597,10 @@ public final class DeckHUDView: NSView, NSDraggingSource {
             dotView.layer?.backgroundColor = notice.tone.dotColor.cgColor
             setAccessibilityValue(notice.spokenText)
             guard !wasShowing else { return }   // text just changed (e.g. progress): no re-fade
+            syncBorder()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.12
+                snowView.animator().alphaValue = 0   // the message needs the glass behind it
                 countLabel.animator().alphaValue = 0
                 textIcon.animator().alphaValue = 0
             }
@@ -578,6 +613,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         } else {
             dotView.layer?.backgroundColor = idleDotColor.cgColor
             setAccessibilityValue(countDescription)
+            syncBorder()
             // Text fades while the shrinking pill hides it right-to-left; the count comes back once it's gone
             // (unless the pill is collapsing away entirely, when there is no count to show).
             NSAnimationContext.runAnimationGroup { context in
@@ -591,9 +627,10 @@ public final class DeckHUDView: NSView, NSDraggingSource {
                 guard let self = self, self.activeNotice == nil else { return }   // a new message took over meanwhile
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.16
-                    context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+                    context.timingFunction = DeckHUDView.settleCurve
                     self.countLabel.animator().alphaValue = 1
                     self.textIcon.animator().alphaValue = 1
+                    self.snowView.animator().alphaValue = 1
                 }
                 self.textIcon.isBlinking = self.showsText
             }
@@ -603,6 +640,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
     /// Puts the count back without animation (used after the pill collapsed away while showing a notice).
     public func restoreCountInstantly() {
         noticeStack.alphaValue = 0
+        snowView.alphaValue = 1
         countLabel.alphaValue = 1
         textIcon.alphaValue = 1
         textIcon.isBlinking = showsText
@@ -664,14 +702,14 @@ public final class DeckHUDView: NSView, NSDraggingSource {
             popAnim.values = [current, 1.08, 1.0]
             popAnim.keyTimes = [0.0, 0.3, 1.0]
             popAnim.duration = 0.30
-            popAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+            popAnim.timingFunction = DeckHUDView.settleCurve
             countLayer.add(popAnim, forKey: "pop")
         }
     }
 
     /// Shake to clear: the badge shrinks slightly and fades out, then Que is cleared.
     public func triggerDismissPuffAnimation(completion: @escaping () -> Void) {
-        let curve = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        let curve = DeckHUDView.settleCurve
         // Shrink a little around the centre while fading, so it reads as let go rather than switched off.
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = layer {
             let c = CGPoint(x: bounds.midX, y: bounds.midY)   // a view's layer scales from its corner, so pivot on the centre
@@ -712,7 +750,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
     /// Press response: a tiny scale-down the moment the mouse goes down, eased back on release (an alpha dip with Reduce Motion).
     private func showPressed(_ down: Bool) {
         guard let layer = layer else { return }
-        let curve = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        let curve = DeckHUDView.settleCurve
         let duration: CFTimeInterval = down ? 0.10 : 0.20
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in

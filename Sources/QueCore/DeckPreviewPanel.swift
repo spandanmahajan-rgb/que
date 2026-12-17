@@ -66,6 +66,20 @@ public final class DeckPreviewPanel: NSPanel {
     public var collapseTarget: (() -> NSRect?)?
     private var clickOutsideMonitor: Any?
     private var isClosing = false
+    private var collapseLink: AnyObject?          // CADisplayLink (macOS 14+) or Timer driving the live collapse
+    private var collapseStart: (time: CFTimeInterval, frame: NSRect)?
+    private var lastCollapseTarget = NSRect.zero
+    private static let collapseDuration: CFTimeInterval = 0.24
+    /// "Tiles fly home" close: the visible thumbnails fly into the badge in a click-through overlay window,
+    /// because they leave the preview's own bounds.
+    private var flyPanel: NSPanel?
+    private var flyTiles: [(layer: CALayer, from: NSRect, arrived: Bool)] = []
+    private var badgeRevealed = false
+    private static let flyDuration: CFTimeInterval = 0.22
+    /// Shows the badge while the tiles are still flying, so they have somewhere to land.
+    public var revealTarget: (() -> Void)?
+    /// One thumbnail reached the badge (it gives a small catch).
+    public var onTileArrived: (() -> Void)?
     private var openedAt: TimeInterval = 0
     /// True while a single thumbnail is being dragged out: the preview must not close under the drag.
     private var isDraggingOut = false
@@ -665,29 +679,196 @@ public final class DeckPreviewPanel: NSPanel {
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         editor?.tearDown()   // stop playback now; a GIF already being made still replaces the old one
-        let pill = collapseTarget?()
-        let collapseRect = reduceMotion ? frame : (pill ?? NSRect(x: frame.minX, y: frame.maxY - 28, width: 58, height: 28))
         hasShadow = false
 
+        // The grid fades out fast, so mid-flight it reads as plain glass shrinking into the badge, not squashed tiles.
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = reduceMotion ? 0.12 : 0.2
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0.0, 0.8, 0.4)   // accelerate into the pill
-            self.animator().setFrame(collapseRect, display: true)
+            context.duration = reduceMotion ? 0.12 : 0.1
             self.contentContainer.animator().alphaValue = 0
             self.editor?.animator().alphaValue = 0
-            // Into the pill: stay opaque so the pill takes over seamlessly. Otherwise fade away.
-            if pill == nil || reduceMotion { self.animator().alphaValue = 0 }
         }, completionHandler: { [weak self] in
-            guard let self = self else { return }
-            self.orderOut(nil)
-            self.removeEditor()
-            self.alphaValue = 1.0
-            self.contentContainer.alphaValue = 1.0
-            self.isClosing = false
-            let cb = self.onClose
-            self.onClose = nil
-            cb?()
+            guard let self = self, self.isClosing else { return }
+            self.contentContainer.isHidden = true   // resize steps then redraw only the glass
         })
+
+        if !reduceMotion, let target = collapseTarget?() {
+            lastCollapseTarget = target
+            collapseStart = (CACurrentMediaTime(), frame)
+            // The grid's own thumbnails fly into the badge while the glass fades where it is. With the GIF editor
+            // open (no tiles showing) the glass shrinks into the badge instead.
+            if editor == nil, startTileFlight() {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.1
+                    self.animator().alphaValue = 0
+                }
+            }
+            startCollapseLink()
+            return
+        }
+
+        // Reduce Motion, or the pill can't take over (dragging, shaking, suspended): fade out in place.
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.12
+            self.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in self?.finishClose() })
+    }
+
+    private func finishClose() {
+        stopCollapseLink()
+        endTileFlight()
+        badgeRevealed = false
+        textScroll.isHidden = false
+        collapseStart = nil
+        contentContainer.isHidden = false
+        orderOut(nil)
+        removeEditor()
+        alphaValue = 1.0
+        contentContainer.alphaValue = 1.0
+        isClosing = false
+        let cb = onClose
+        onClose = nil
+        cb?()
+    }
+
+    private func startCollapseLink() {
+        stopCollapseLink()
+        collapseLink = startFrameLink(target: self, selector: #selector(collapseStep))
+    }
+
+    private func stopCollapseLink() {
+        stopFrameLink(collapseLink)
+        collapseLink = nil
+    }
+
+    /// One frame of the collapse: chase where the badge rests *now*, so it lands on the pointer, not where it was.
+    @objc private func collapseStep() {
+        guard let start = collapseStart else { stopCollapseLink(); return }
+        if let target = collapseTarget?() { lastCollapseTarget = target }   // nil mid-flight: keep the last spot
+        if !flyTiles.isEmpty { flyStep(elapsed: CACurrentMediaTime() - start.time); return }
+        let p = min(1, CGFloat((CACurrentMediaTime() - start.time) / Self.collapseDuration))
+        let e = 1 - pow(1 - p, 4)   // ease-out quart: leaves at once, no parked tail
+        let a = start.frame, b = lastCollapseTarget
+        let rect = NSRect(x: a.minX + (b.minX - a.minX) * e, y: a.minY + (b.minY - a.minY) * e,
+                          width: a.width + (b.width - a.width) * e, height: a.height + (b.height - a.height) * e)
+        setFrame(rect.integral, display: true)
+        if p >= 1 { finishClose() }
+    }
+
+    /// Lifts the text box and the visible thumbnails into the overlay at their exact spots and hides the originals.
+    /// False when neither a thumbnail nor the text box is showing, so the caller shrinks the glass instead.
+    private func startTileFlight() -> Bool {
+        let visible = scrollView.documentVisibleRect
+        // Capped so the last tile still leaves within ~0.1 s of the first.
+        let picks = cells.filter { $0.frame.intersects(visible) }.prefix(15)
+        let flyText = showsText && textScroll.superview != nil && !textScroll.isHidden
+        guard !picks.isEmpty || flyText else { return false }
+        // shortcut: the overlay covers only the preview's screen, so tiles clip at its edge if the cursor crossed
+        // to another display mid-close; cover every screen if that shows up.
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? NSScreen.main else { return false }
+
+        let panel = flyPanel ?? {
+            let p = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = false
+            p.ignoresMouseEvents = true
+            p.isReleasedWhenClosed = false
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            p.contentView?.wantsLayer = true
+            p.contentView?.layerUsesCoreImageFilters = true   // AppKit ignores layer filters without it
+            flyPanel = p
+            return p
+        }()
+        panel.level = level
+        panel.setFrame(screen.frame, display: false)
+        guard let root = panel.contentView?.layer else { return false }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // The text box leaves first (it sits above the grid): a snapshot of it flies like a tile.
+        /// Lifts `view` into the overlay as a rounded, blur-ready layer at its exact spot on screen, and hides it.
+        func lift(_ view: NSView, contents: Any, gravity: CALayerContentsGravity, corner: CGFloat, background: CGColor? = nil) {
+            let onScreen = convertToScreen(view.convert(view.bounds, to: nil))
+            let from = onScreen.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
+            let layer = CALayer()
+            layer.contents = contents
+            layer.contentsGravity = gravity
+            layer.contentsScale = backingScaleFactor
+            layer.backgroundColor = background
+            layer.cornerRadius = corner
+            layer.cornerCurve = .continuous
+            layer.masksToBounds = true
+            // The blur sits on a wrapper outside the rounded mask, so the edges soften too.
+            let wrapper = CALayer()
+            wrapper.frame = from
+            if let blur = CIFilter(name: "CIGaussianBlur") {
+                blur.name = "blur"
+                blur.setValue(0, forKey: kCIInputRadiusKey)
+                wrapper.filters = [blur]
+            }
+            layer.frame = wrapper.bounds
+            wrapper.addSublayer(layer)
+            root.addSublayer(wrapper)
+            flyTiles.append((wrapper, from, false))
+            view.isHidden = true   // shown again on the next open (the grid is rebuilt, the text box unhidden)
+        }
+        if flyText, let rep = textScroll.bitmapImageRepForCachingDisplay(in: textScroll.bounds) {
+            textScroll.cacheDisplay(in: textScroll.bounds, to: rep)
+            let image = NSImage(size: textScroll.bounds.size)
+            image.addRepresentation(rep)
+            // .resize: it shrinks evenly, so stretching never shows. The box tint is a layer colour, not drawn.
+            lift(textScroll, contents: image, gravity: .resize, corner: 8, background: textScroll.layer?.backgroundColor)
+        }
+        for cell in picks { lift(cell, contents: cell.thumbnailImage, gravity: .resizeAspectFill, corner: 6) }
+        CATransaction.commit()
+        panel.orderFrontRegardless()
+        return true
+    }
+
+    /// One frame of the tile flight: each tile heads for the badge's live centre at once (ease-out), keeps its size
+    /// early and shrinks late (ease-in), so it reads as drawn into the badge rather than drifting toward it.
+    private func flyStep(elapsed: CFTimeInterval) {
+        if !badgeRevealed && elapsed >= 0.06 { badgeRevealed = true; revealTarget?() }
+        guard let origin = flyPanel?.frame.origin else { finishClose(); return }
+        let dest = NSPoint(x: lastCollapseTarget.midX - origin.x, y: lastCollapseTarget.midY - origin.y)
+        let n = flyTiles.count
+        let stagger = n > 1 ? min(0.025, 0.09 / Double(n - 1)) : 0
+        var done = true
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for i in flyTiles.indices {
+            let q = CGFloat(min(1, max(0, (elapsed - Double(i) * stagger) / Self.flyDuration)))
+            let move = 1 - pow(1 - q, 3)   // ease-out cubic: leaves instantly
+            let shrink = q * q             // ease-in: stays big, then drops into the badge
+            let from = flyTiles[i].from
+            let endScale = 14 / max(from.width, from.height)   // every tile and the text box land at ~14 pt
+            let k = 1 - (1 - endScale) * shrink
+            let w = from.width * k, h = from.height * k
+            let cx = from.midX + (dest.x - from.midX) * move
+            let cy = from.midY + (dest.y - from.midY) * move
+            let tile = flyTiles[i].layer
+            tile.frame = NSRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
+            tile.sublayers?.first?.frame = tile.bounds
+            // Nearing the badge (from ~3/4 of the way): fades out and softens, so it melts into the badge.
+            let t = min(1, max(0, (q - 0.35) / 0.65))
+            let near = t * t * (3 - 2 * t)   // smoothstep
+            tile.opacity = Float(1 - near)
+            tile.setValue(near * 4, forKeyPath: "filters.blur.inputRadius")   // up to 4 px: a slight blur, never a smear
+            if q >= 1 && !flyTiles[i].arrived { flyTiles[i].arrived = true; onTileArrived?() }
+            if q < 1 { done = false }
+        }
+        CATransaction.commit()
+        if done { finishClose() }
+    }
+
+    private func endTileFlight() {
+        guard !flyTiles.isEmpty || flyPanel?.isVisible == true else { return }
+        flyTiles.forEach { $0.layer.removeFromSuperlayer() }
+        flyTiles = []
+        flyPanel?.orderOut(nil)
     }
 
     /// Keeps the top-left corner where it is (the panel grows right and down), clamped to the screen.
@@ -924,7 +1105,7 @@ final class PreviewThumbnailCell: NSView, NSDraggingSource {
 
     /// A quick scale-and-fade so selecting feels tactile; fades only with Reduce Motion.
     private func animateCheckmark(_ on: Bool) {
-        let curve = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        let curve = DeckHUDView.settleCurve
         if on, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = checkmark.layer {
             let b = checkmark.bounds
             var t = CATransform3DMakeTranslation(b.midX, b.midY, 0)   // pivot on the centre, not the corner

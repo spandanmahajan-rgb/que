@@ -670,6 +670,28 @@ func testCallStyleWording() {
     print("✅ testCallStyleWording passed!")
 }
 
+func testSnowPlaysOnce() {
+    print("Running testSnowPlaysOnce...")
+    let saved = UserDefaults.standard.object(forKey: SnowView.doneKey), savedEnd = SnowView.seasonEnds
+    defer { UserDefaults.standard.set(saved, forKey: SnowView.doneKey); SnowView.seasonEnds = savedEnd }
+    SnowView.seasonEnds = Date.distantFuture
+    UserDefaults.standard.removeObject(forKey: SnowView.doneKey)
+    let snow = SnowView(frame: NSRect(x: 0, y: 0, width: 40, height: 28))
+    snow.setCount(0)
+    assert(snow.isHidden && !UserDefaults.standard.bool(forKey: SnowView.doneKey), "An empty Que at launch doesn't end the snow")
+    snow.setCount(3)
+    assert(!snow.isHidden, "Images bring snow")
+    snow.setCount(0)
+    assert(snow.isHidden && UserDefaults.standard.bool(forKey: SnowView.doneKey), "Clearing Que ends the season")
+    snow.setCount(2)
+    assert(snow.isHidden, "Never again after that")
+    UserDefaults.standard.removeObject(forKey: SnowView.doneKey)
+    SnowView.seasonEnds = Date().addingTimeInterval(-1)
+    snow.setCount(4)
+    assert(snow.isHidden, "No snow after the season ends, even if it never played")
+    print("✅ testSnowPlaysOnce passed!")
+}
+
 func testPinterestWaitIsRemembered() {
     print("Running testPinterestWaitIsRemembered...")
     PinterestBoardResolver.forgetLimit()   // a refused live check in an earlier run is saved and would skew this
@@ -1615,6 +1637,7 @@ testWorkingIndicator()
 testControlDoubleTap()
 testCallStyleWording()
 testPinterestWaitIsRemembered()
+testSnowPlaysOnce()
 testSnapEndsWhenQueEmpties()
 testHoldAddsWholeBoard()
 testBoardPageParsing()

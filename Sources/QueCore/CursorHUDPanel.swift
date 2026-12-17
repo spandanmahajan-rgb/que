@@ -11,8 +11,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
     public let previewPanel = DeckPreviewPanel()
 
     private let hudView: DeckHUDView
-    private var trackingTimer: Timer?
-    private var trackingLink: AnyObject?          // CADisplayLink on macOS 14+ (typed loosely so the macOS 13 build compiles)
+    private var trackingLink: AnyObject?          // CADisplayLink on macOS 14+, Timer on 13 (see startFrameLink)
     private var lastTickTime: CFTimeInterval = 0
     /// Time since the previous tick in 60 fps frames (1 at a steady 60 fps), so a late tick doesn't make the badge lurch.
     private var tickScale: CGFloat = 1
@@ -158,8 +157,30 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         hudView.delegate = self
         contentView = hudView
 
-        // The preview grid collapses back into the pill wherever it currently is.
-        previewPanel.collapseTarget = { [weak self] in self?.frame }
+        // Called every frame of the collapse: the hidden pill moves to where it will rest, so the shrinking preview
+        // lands exactly on it. nil (dragging, shaking, suspended) = the preview fades in place instead.
+        previewPanel.collapseTarget = { [weak self] in
+            // Emptied (cleared or all deleted): no badge to land in, so the preview fades in place.
+            guard let self = self, !self.isDragging, !self.isDismissing, !self.isSuspended,
+                  !self.queueManager.isCompletelyEmpty else { return nil }
+            let size = self.frame.size
+            // ⌃⌃ snap ends when the preview closes, so aim beside the pointer; only a held ⌥ keeps the badge under it.
+            let origin = self.restingOrigin(for: size, mouse: NSEvent.mouseLocation,
+                                            magnet: !self.isTrackingPaused && !self.isDoubleTapMode && self.isCatching)
+            self.setFrame(NSRect(origin: origin, size: size), display: false)   // hidden (alpha 0): ready to take over
+            return self.frame
+        }
+        previewPanel.revealTarget = { [weak self] in
+            guard let self = self, !self.isHiddenForScreenshot else { return }
+            self.badgeRevealedEarly = true
+            self.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                context.timingFunction = DeckHUDView.settleCurve
+                self.animator().alphaValue = 1
+            }
+        }
+        previewPanel.onTileArrived = { [weak self] in self?.catchTile() }
         previewPanel.onEditFailedWhileClosed = { [weak self] in self?.show(.gifEditFailed()) }
 
         // Wire up Shake gesture: Discard ENTIRE deck (Clear All)
@@ -194,8 +215,13 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.queueManager.keepAlive()
-            guard let self, self.isActive, !self.isDragging, !self.isDismissing, !self.isSuspended else { return }
+            guard let self else { return }
+            // At most every 5 minutes: it touches every file on the main thread, and macOS deletes after days, not minutes.
+            if CACurrentMediaTime() - self.lastKeepAlive > 300 {
+                self.lastKeepAlive = CACurrentMediaTime()
+                self.queueManager.keepAlive()
+            }
+            guard self.isActive, self.isActive, !self.isDragging, !self.isDismissing, !self.isSuspended else { return }
             if !self.previewPanel.isVisible {
                 self.orderFrontRegardless()
             }
@@ -216,20 +242,10 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
     /// AUDIT: the 60 fps timer now only runs while the deck has items. It used to fire ~62x/second
     /// forever (just to hide an already-hidden panel), which keeps the CPU awake while idle.
     /// refreshHUD() starts/stops it as the deck fills and empties; calling this on an empty deck is a no-op.
-    public func startTracking(interval: TimeInterval = 0.016) {
-        guard trackingTimer == nil, trackingLink == nil, isActive else { return }
+    public func startTracking() {
+        guard trackingLink == nil, isActive else { return }
         lastTickTime = CACurrentMediaTime()
-        if #available(macOS 14.0, *) {
-            // Synced to the screen the badge is on; capped at 60 fps so shake detection behaves the same on 120 Hz screens.
-            let link = displayLink(target: self, selector: #selector(trackingTick))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
-            link.add(to: .main, forMode: .common)
-            trackingLink = link
-        } else {
-            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.trackingTick() }
-            RunLoop.main.add(timer, forMode: .common)
-            trackingTimer = timer
-        }
+        trackingLink = startFrameLink(target: self, selector: #selector(trackingTick))
         startScreenshotWatch()
     }
 
@@ -244,10 +260,8 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
     private func perTick(_ factor: CGFloat) -> CGFloat { 1 - pow(1 - factor, tickScale) }
 
     public func stopTracking() {
-        if #available(macOS 14.0, *) { (trackingLink as? CADisplayLink)?.invalidate() }
+        stopFrameLink(trackingLink)
         trackingLink = nil
-        trackingTimer?.invalidate()
-        trackingTimer = nil
         stopScreenshotWatch()
     }
 
@@ -260,6 +274,8 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
     // sharing and recordings (demos). ⌘⇧3 can't be caught: it captures before any overlay appears.
     private var screenshotTimer: Timer?
     private var isHiddenForScreenshot = false
+    private var badgeRevealedEarly = false
+    private var lastKeepAlive: CFTimeInterval = -.infinity   // the preview showed the badge mid-close for its tiles to land in
     private var screenshotOverlayGoneAt: CFTimeInterval?
 
     private func startScreenshotWatch() {
@@ -383,25 +399,11 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         // Feed horizontal movement into ShakeDetector to detect rapid cursor shake
         if !isTrackingPaused { shakeDetector.observe(x: mousePos.x) }
 
-        // Find current display frame (taking Dock and Menu Bar into account)
-        let screen = NSScreen.screens.first { NSMouseInRect(mousePos, $0.frame, false) }
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-
-        let bounds = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
-
-        // MARK: - Screen Edge Clamping & Flip
-        var targetX: CGFloat
-        var targetY: CGFloat
+        let rest = restingOrigin(for: NSSize(width: currentW, height: currentH), mouse: mousePos, magnet: isMagnetHeld)
+        let targetX = rest.x
+        let targetY = rest.y
 
         if isMagnetHeld {
-            // Magnet Snap: under the pointer, clamped safely to screen edges. The pointer sits over the pill's
-            // left part (its centre for the normal badge), so a wider notice grows to the right of it.
-            targetX = mousePos.x - min(currentW / 2, 29)
-            targetY = mousePos.y - currentH / 2
-            targetX = max(bounds.minX + 6, min(targetX, bounds.maxX - currentW - 6))
-            targetY = max(bounds.minY + 6, min(targetY, bounds.maxY - currentH - 6))
-
             let factor = perTick(wasMagnetHeld ? 0.85 : 0.92)
             let dx = (targetX - currentOrigin.x) * factor
             let dy = (targetY - currentOrigin.y) * factor
@@ -411,6 +413,39 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         }
 
         wasMagnetHeld = false
+
+        if !isVisible {
+            setFrame(NSRect(x: targetX, y: targetY, width: currentW, height: currentH), display: sizeChanged)
+            orderFrontRegardless()
+            return
+        }
+
+        // Fluid spring interpolation towards edge-aware target
+        let dx = (targetX - currentOrigin.x) * perTick(0.35)
+        let dy = (targetY - currentOrigin.y) * perTick(0.35)
+        setFrame(NSRect(x: currentOrigin.x + dx, y: currentOrigin.y + dy, width: currentW, height: currentH), display: sizeChanged)
+    }
+
+    /// Where the pill rests for this pointer: under it while ⌥ pulls (magnet), otherwise beside it, edge-aware.
+    private func restingOrigin(for size: NSSize, mouse mousePos: NSPoint, magnet: Bool) -> NSPoint {
+        // Find current display frame (taking Dock and Menu Bar into account)
+        let screen = NSScreen.screens.first { NSMouseInRect(mousePos, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let bounds = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        let currentW = size.width, currentH = size.height
+        var targetX: CGFloat
+        var targetY: CGFloat
+
+        if magnet {
+            // Magnet Snap: under the pointer, clamped safely to screen edges. The pointer sits over the pill's
+            // left part (its centre for the normal badge), so a wider notice grows to the right of it.
+            targetX = mousePos.x - min(currentW / 2, 29)
+            targetY = mousePos.y - currentH / 2
+            targetX = max(bounds.minX + 6, min(targetX, bounds.maxX - currentW - 6))
+            targetY = max(bounds.minY + 6, min(targetY, bounds.maxY - currentH - 6))
+            return NSPoint(x: targetX, y: targetY)
+        }
 
         // Free-Flow Mode:
         // Horizontal: Default +22 to right; if the *badge* wouldn't fit, flip to the left of the pointer.
@@ -430,17 +465,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             targetY = mousePos.y - currentH - 10
         }
         targetY = max(bounds.minY + 6, min(targetY, bounds.maxY - currentH - 6))
-
-        if !isVisible {
-            setFrame(NSRect(x: targetX, y: targetY, width: currentW, height: currentH), display: sizeChanged)
-            orderFrontRegardless()
-            return
-        }
-
-        // Fluid spring interpolation towards edge-aware target
-        let dx = (targetX - currentOrigin.x) * perTick(0.35)
-        let dy = (targetY - currentOrigin.y) * perTick(0.35)
-        setFrame(NSRect(x: currentOrigin.x + dx, y: currentOrigin.y + dy, width: currentW, height: currentH), display: sizeChanged)
+        return NSPoint(x: targetX, y: targetY)
     }
 
     public func refreshHUD() {
@@ -479,9 +504,24 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         }
     }
 
+    /// A thumbnail flying home from the preview lands: the badge swells a touch and settles (each landing restarts it).
+    private func catchTile() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = hudView.layer else { return }
+        let b = hudView.bounds
+        var t = CATransform3DMakeTranslation(b.midX, b.midY, 0)   // a view's layer scales from its corner: pivot on the centre
+        t = CATransform3DScale(t, 1.06, 1.06, 1)
+        t = CATransform3DTranslate(t, -b.midX, -b.midY, 0)
+        let settle = CABasicAnimation(keyPath: "transform")
+        settle.fromValue = t
+        settle.toValue = CATransform3DIdentity
+        settle.duration = 0.16
+        settle.timingFunction = DeckHUDView.settleCurve
+        layer.add(settle, forKey: "catch")
+    }
+
     private func animateArrival() {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let curve = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        let curve = DeckHUDView.settleCurve
         alphaValue = 0
         if !reduceMotion, let layer = hudView.layer {
             let b = hudView.bounds
@@ -631,8 +671,31 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             guard let self = self else { return }
             self.isTapSnapped = false   // the preview did its job: ⌃⌃ mode lets go, like after a drop
             self.alphaValue = 1.0
+            // Shrink close: the glass is already there, so dot and count settle in. Tile close: already showing.
+            if !self.badgeRevealedEarly && !self.isHiddenForScreenshot { self.hudView.fadeInContents() }
+            self.badgeRevealedEarly = false
             self.updatePosition()
         }
     }
 }
 
+extension NSWindow {
+    /// Calls `selector` on `target` 60 times a second: synced to this window's screen on macOS 14+ (capped at 60 so shake
+    /// detection behaves the same on 120 Hz screens), a plain timer on macOS 13. Typed loosely so the 13 build compiles.
+    func startFrameLink(target: AnyObject, selector: Selector) -> AnyObject {
+        if #available(macOS 14.0, *) {
+            let link = displayLink(target: target, selector: selector)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+            link.add(to: .main, forMode: .common)
+            return link
+        }
+        let timer = Timer(timeInterval: 0.016, target: target, selector: selector, userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    func stopFrameLink(_ link: AnyObject?) {
+        if #available(macOS 14.0, *) { (link as? CADisplayLink)?.invalidate() }
+        (link as? Timer)?.invalidate()
+    }
+}
