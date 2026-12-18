@@ -100,7 +100,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         }
     }
 
-    /// Scrolling: the pill sits under the pointer while caught, so it used to swallow ⌥ + scroll (zoom in
+    /// Scrolling: the pill sits under the pointer while caught, so it used to swallow scroll gestures like ⌥ + scroll (zoom in
     /// Illustrator, Figma, Maps). Scrolling is never something the pill needs, so the first wheel event it sees
     /// makes the pill click-through until the wheel has been quiet for a moment; the app underneath then gets the
     /// rest. (The very first tick is lost: events can't be re-posted without a permission.)

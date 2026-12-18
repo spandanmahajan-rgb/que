@@ -47,7 +47,7 @@ public final class DeckControlCenterState: ObservableObject {
     @Published public var isShakeClearEnabled: Bool = true
     @Published public var isLaunchAtLoginEnabled: Bool = false
     @Published public var isCopiedFeedback: Bool = false
-    /// A newer version waiting to be installed (blue dot), or nil.
+    /// A newer version waiting to be installed (blue menu bar icon), or nil.
     @Published public var availableUpdate: String? = nil
 
     private weak var queueManager: DeckQueueManager?
@@ -576,7 +576,7 @@ public struct DeckControlCenterView: View {
                     .foregroundColor(.primary)
 
                 if showsUpdateDot {
-                    // Same blue dot as the menu bar icon; the update window opens from here.
+                    // Blue like the menu bar icon; the update window opens from here.
                     Circle()
                         .fill(Color.blue)
                         .frame(width: 6, height: 6)
@@ -851,10 +851,13 @@ public struct KeycapBadgeView: View {
     public var body: some View {
         HStack(spacing: 2.5) {
             ForEach(tokens(for: badge), id: \.self) { token in
-                if token == "+" {
-                    Text("+")
-                        .font(.system(size: 8.5, weight: .regular))
-                        .foregroundColor(.secondary.opacity(0.8))
+                if token == "control" {
+                    ControlKeycap()
+                } else if token == "×2" {
+                    Text(token)
+                        .font(.system(size: 9.5))
+                        .foregroundColor(.secondary)
+                        .fixedSize()
                 } else {
                     Text(token)
                         .font(.system(size: token.count == 1 ? 10.5 : 9.5, weight: .medium, design: .default))
@@ -879,15 +882,40 @@ public struct KeycapBadgeView: View {
             return ["⌘", "C"]
         case "⌘ ⇧ 4":
             return ["⌘", "⇧", "4"]
-        case "⌃⌃":
-            return ["⌃", "⌃"]
         case "⌃⌃ + Drag":
-            return ["⌃⌃", "Drag"]   // one cap for the pair, no "+": keeps "Drop on Slides" from truncating
+            return ["control", "×2"]   // no "Drag"/"Click" cap: it cut off the row title; the description says it
         case "⌃⌃ + Click":
-            return ["⌃⌃", "Click"]
+            return ["control", "×2"]
         default:
             return [string]
         }
+    }
+}
+
+
+/// The Control key as a Mac keyboard prints it: ⌃ in the corner, "control" underneath. People who don't know the
+/// symbol can match the word to their keyboard.
+struct ControlKeycap: View {
+    var scale: CGFloat = 1
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 3.5 * scale, style: .continuous)
+        return VStack(alignment: .trailing, spacing: 0) {
+            Text("⌃").font(.system(size: 8 * scale, weight: .medium))
+            Spacer(minLength: 0)
+            Text("control")
+                .font(.system(size: 7.5 * scale, weight: .medium))
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .foregroundColor(.primary.opacity(0.88))
+        .padding(.horizontal, 3.5 * scale)
+        .padding(.vertical, 1.5 * scale)
+        .frame(width: 36 * scale, height: 21 * scale)
+        .background(shape.fill(Color.primary.opacity(0.08)))
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Control key")
     }
 }
 

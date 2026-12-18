@@ -291,10 +291,11 @@ func testPillNoticeWording() {
     let prep = PillNotice.boardPreparing(name: "Refs")
     assert(prep.duration == nil && prep.message.hasSuffix("is joining Que"), "⌘-click turns the offer into progress that stays until done")
     assert(PillNotice.boardOnPrivateProfile().message == "This board is on a private profile")
-    // The notice shows its detail on one line and cuts it at 260 pt (DeckHUDView.noticeMaxTextWidth): keep these whole.
-    for notice in [PillNotice.boardNotFound(), PillNotice.boardOnPrivateProfile()] {
+    // The notice shows its detail on one line and cuts it at 320 pt (DeckHUDView.noticeMaxTextWidth): keep these whole.
+    for notice in [PillNotice.boardNotFound(), PillNotice.boardOnPrivateProfile(), offer,
+                   PillNotice.boardOffer(name: "Refs", pinCount: 512, cap: 100, addAll: {}, choose: {})] {
         let width = (notice.detail! as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width
-        assert(width <= 250, "Notice detail would be cut off (\(Int(width)) pt): \(notice.detail!)")
+        assert(width <= 318, "Notice detail would be cut off (\(Int(width)) pt): \(notice.detail!)")
     }
     let again = PillNotice.boardAlreadyAdded(name: "Refs", choose: {})
     assert(again.message == "“Refs” is already in Que" && again.alternateAction != nil && again.primaryAction == nil,
@@ -499,22 +500,18 @@ func testLoginItemMigration() {
     print("✅ testLoginItemMigration passed!")
 }
 
-/// Update dot: the dot-less menu bar mark loads at 1x and 2x, and the dot sits inside the 16pt mark.
-func testUpdateDotAssets() {
-    print("Running testUpdateDotAssets...")
-    let image = QueLogoAsset.menuBarImageWithoutDot
-    assert(image.isTemplate && image.representations.map { $0.pixelsWide }.sorted() == [16, 32], "Dot-less mark has 1x and 2x")
-    let dot = QueLogoAsset.updateDotRect
-    assert(dot.minX >= 0 && dot.maxX <= 16 && dot.minY >= 0 && dot.maxY <= 16.01, "Dot sits inside the 16pt mark")
-    print("✅ testUpdateDotAssets passed!")
+/// An empty settings store for one test. Fixed names: macOS keeps a small file per store even after it's emptied, so
+/// a new random name each run left a new file in ~/Library/Preferences every time.
+func testDefaults(_ name: String) -> UserDefaults {
+    let d = UserDefaults(suiteName: "com.que.tests.\(name)")!
+    d.removePersistentDomain(forName: "com.que.tests.\(name)")
+    return d
 }
 
 /// The welcome shows for any copy installed by hand (new or returning users), not after updates or on relaunch.
 func testWelcomeOnFreshInstalls() {
     print("Running testWelcomeOnFreshInstalls...")
-    let suite = "com.que.tests.welcome.\(UUID().uuidString)"
-    let d = UserDefaults(suiteName: suite)!
-    defer { d.removePersistentDomain(forName: suite) }
+    let d = testDefaults("welcome")
     d.set(1_700_000_000.0, forKey: "CursorDeck_lastBackgroundCheck")   // a returning CursorDeck user
 
     assert(WelcomeWindowController.shouldShowWelcome(copyID: "100", defaults: d), "Installed from the DMG: welcome")
@@ -529,9 +526,7 @@ func testWelcomeOnFreshInstalls() {
     assert(!WelcomeWindowController.shouldShowWelcome(copyID: nil, defaults: d), "Development builds: never")
 
     // Installed before the "How should Que come to you?" choice: the first update shows the welcome once.
-    let suite2 = "com.que.tests.welcome2.\(UUID().uuidString)"
-    let old = UserDefaults(suiteName: suite2)!
-    defer { old.removePersistentDomain(forName: suite2) }
+    let old = testDefaults("welcome2")
     old.set("10", forKey: "Que_lastLaunchedCopy")
     old.set(true, forKey: WelcomeWindowController.updateInProgressKey)
     assert(WelcomeWindowController.shouldShowWelcome(copyID: "11", defaults: old), "First update with the choice: welcome once")
@@ -665,10 +660,11 @@ func testCallStyleWording() {
     texts += DeckControlCenterView.guideTexts
     for t in texts { assert(!t.contains("⌥") && !t.contains("Option"), "Still mentions ⌥: \(t)") }
     assert(PillNotice.boardOffer(name: "B", pinCount: 5, cap: 100, addAll: {}, choose: {}).detail
-           == "Tap ⌃ twice, then click to choose, hold to add all", "⌃⌃ wording")
+           == "Tap Control twice, then click to choose, hold to add all", "⌃⌃ wording")
 
     // The one heads-up: only for someone who used Que on ⌥, only once.
-    func fresh() -> UserDefaults { UserDefaults(suiteName: "que-opt-\(UUID().uuidString)")! }
+    var stores = 0
+    func fresh() -> UserDefaults { stores += 1; return testDefaults("option-retired-\(stores)") }
     let brandNew = fresh()
     assert(!QueControls.takeOptionRetiredNotice(defaults: brandNew), "A new Mac never held ⌥")
     let optionUser = fresh(); optionUser.set("123", forKey: "Que_lastLaunchedCopy")
@@ -958,11 +954,22 @@ func testVersionCompare() {
     assert(UpdateManager.compare("2.6.0", "2.7.0") < 0)
     assert(UpdateManager.compare("2.6", "2.6.0") == 0, "Missing parts count as 0")
     assert(UpdateManager.compare("2.6.0", "2.6.0") == 0)
-    // Update nudges: one at a time, in order, only once due, and never past the last.
-    assert(UpdateManager.dueNudge(shown: 0, nextAt: 100, now: 99) == nil, "Not before it's due")
-    assert(UpdateManager.dueNudge(shown: 0, nextAt: 100, now: 100) == 0, "First nudge when due")
-    assert(UpdateManager.dueNudge(shown: 2, nextAt: 100, now: 500) == 2, "Next nudge in order, even if late")
-    assert(UpdateManager.dueNudge(shown: 3, nextAt: 0, now: 1e12) == nil, "Three nudges, then quiet")
+    // Update nudges: 30 min, 1 h and 5 h after the update was found, one at a time, then quiet.
+    let nd = testDefaults("nudge")
+    let found = Date(timeIntervalSince1970: 1_000_000)
+    func nudge(afterMinutes m: Double) -> Int? { UpdateManager.takeDueNudge(defaults: nd, now: found.addingTimeInterval(m * 60)) }
+    assert(nudge(afterMinutes: 0) == nil, "Schedule starts when the update is found")
+    assert(nudge(afterMinutes: 29) == nil, "Nothing before 30 min")
+    assert(nudge(afterMinutes: 30) == 0, "First nudge at 30 min")
+    assert(nudge(afterMinutes: 31) == nil, "Shown once only")
+    assert(nudge(afterMinutes: 60) == 1, "Second at 1 h")
+    assert(nudge(afterMinutes: 299) == nil && nudge(afterMinutes: 300) == 2, "Third at 5 h")
+    assert(nudge(afterMinutes: 100_000) == nil, "Then quiet")
+    let ld = testDefaults("nudge-late")
+    _ = UpdateManager.takeDueNudge(defaults: ld, now: found)
+    assert(UpdateManager.takeDueNudge(defaults: ld, now: found.addingTimeInterval(86_400)) == 0
+           && UpdateManager.takeDueNudge(defaults: ld, now: found.addingTimeInterval(86_460)) == nil,
+           "After a long sleep: the gentle one first, never all three at once")
     assert(UpdateManager.nudges.count == UpdateManager.nudgeGaps.count)
     assert(UpdateManager.compare("2.7.0-beta", "2.6.0") > 0, "A suffix doesn't hide the last number")
     print("✅ testVersionCompare passed!")
@@ -1406,18 +1413,19 @@ func testShakeNeedsIntent() {
 func testUpdateCarriesQueOver() {
     print("Running testUpdateCarriesQueOver...")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("que-carry-\(UUID().uuidString)")
-    let defaults = UserDefaults(suiteName: "que-carry-\(UUID().uuidString)")!
+    let defaults = testDefaults("carry-over")
     defer { try? FileManager.default.removeItem(at: dir) }
     let before = DeckQueueManager(sessionBaseDirectory: dir)
     before.add(imageData: Data([1, 2, 3]))
     before.add(imageData: Data([4, 5]), sourceVideo: URL(fileURLWithPath: "/tmp/v.mp4"))
     before.appendText("hello")
+    before.appendText("world")
     before.saveForUpdate(defaults: defaults)
 
     let after = DeckQueueManager(sessionBaseDirectory: dir)
     after.restoreAfterUpdate(defaults: defaults)
     assert(after.items == before.items, "Same images, same order, same GIF source after an update")
-    assert(after.text == "hello", "Collected text comes back too")
+    assert(after.text == before.text && after.textBits == 2, "Collected text and its count come back too")
     assert(after.sessionDirectory == before.sessionDirectory, "Keeps using the old folder, so new images join it")
     after.restoreAfterUpdate(defaults: defaults)
     assert(after.items.count == 2, "Restored once only")
@@ -1681,7 +1689,6 @@ testBackgroundImport()
 testRemoveSeveralItems()
 testLegacyAppRename()
 testLoginItemMigration()
-testUpdateDotAssets()
 testWelcomeOnFreshInstalls()
 testWorkingIndicator()
 testControlDoubleTap()

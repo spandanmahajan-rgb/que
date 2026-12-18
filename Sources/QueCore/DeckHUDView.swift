@@ -73,7 +73,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
 
     private static let emerald = NSColor(red: 0.20, green: 0.85, blue: 0.40, alpha: 1.0)
     /// Notice text stops growing the pill at this width and truncates instead.
-    private static let noticeMaxTextWidth: CGFloat = 260
+    private static let noticeMaxTextWidth: CGFloat = 320
     private static let noticeLeading: CGFloat = 21      // dot (9 + 6) + 6pt gap
     private static let noticeTrailing: CGFloat = 12
 
@@ -384,8 +384,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         }
     }
 
-    /// "Tap ⌃ twice" mode: snapped under the pointer. Any click is then a catch (click = preview, drag = drop), like ⌥
-    /// is today. Cue: a ripple of green light flows out of the dot to the edges (no outline).
+    /// Snapped under the pointer by ⌃⌃. Any click is then a catch (click = preview, drag = drop). Cue: a ripple of green light flows out of the dot to the edges (no outline).
     public var isTapSnapped = false {
         didSet { if isTapSnapped != oldValue { updateShine() } }
     }
@@ -750,7 +749,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
 
     // MARK: - Drag & Drop and Click Handling
 
-    private var clickHadOption = false
+    private var clickWasCaught = false
     private var clickHadShift = false
 
     /// True from a mouse-down on the pill until that click or drag ends (the panel holds still meanwhile).
@@ -789,7 +788,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         // A previous hold may still be settling; it belongs to that press, not this one.
         if longPress == .fired || longPress == .cancelled { longPress = .idle }
         if let notice = activeNotice, notice.hasActions {
-            clickHadOption = isTapSnapped   // "caught" (the name is from when ⌥ did this)
+            clickWasCaught = isTapSnapped
             clickHadShift = event.modifierFlags.contains(.shift)
             dragStartScreenPoint = NSEvent.mouseLocation
             isDraggingSessionActive = false
@@ -801,7 +800,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         dragStartScreenPoint = NSEvent.mouseLocation
         isDraggingSessionActive = false
         // Remember at press time whether Que was caught (⌃⌃), as a drop can end the snap before mouse-up
-        clickHadOption = isTapSnapped
+        clickWasCaught = isTapSnapped
     }
 
     public override func mouseDragged(with event: NSEvent) {
@@ -833,17 +832,17 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         if press == .waiting { longPress = .idle } else if press == .shaking { longPress = .cancelled }
         // A hold that was recognised (already ran "add all"), dragged away, or let go mid-shake is not a click.
         if press == .shaking || press == .fired || press == .cancelled {
-            clickHadOption = false
+            clickWasCaught = false
             clickHadShift = false
             return
         }
 
-        // A notice with actions (e.g. the board offer) answers the click instead of the deck: ⌥-click runs the
-        // first choice, ⌥-click and hold the other (⌥⇧-click still works too; ⌥-click alone when there's just one).
+        // A notice with actions (e.g. the board offer) answers the click instead of the deck: a click runs the
+        // first choice, click and hold the other (⇧-click still works too; a click alone when there's just one).
         if let notice = activeNotice, notice.hasActions {
             let wantsAlternate = clickHadShift || notice.primaryAction == nil
             let action = wantsAlternate ? notice.alternateAction : notice.primaryAction
-            clickHadOption = false
+            clickWasCaught = false
             clickHadShift = false
             action?()
             return
@@ -851,9 +850,9 @@ public final class DeckHUDView: NSView, NSDraggingSource {
 
         guard let qm = queueManager, !qm.isCompletelyEmpty else { return }
 
-        // ⌥ + click (no drag) → toggle the preview grid instead of copying the batch
-        if clickHadOption {
-            clickHadOption = false
+        // Caught (⌃⌃) + click (no drag) → toggle the preview grid instead of copying the batch
+        if clickWasCaught {
+            clickWasCaught = false
             delegate?.deckHUDViewDidRequestPreview(self)
             return
         }
@@ -977,8 +976,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
 
     public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         // Strictly return .copy so target apps (Google Slides, Chrome, Figma, WhatsApp) never attempt a .move.
-        // ⌥ still held at the drop means "copy" to macOS, so ⌥ + drag + drop completes without letting go of ⌥
-        // (owner-tested in Slides and WhatsApp). ⌘ held at the drop would mean "move" and be refused.
+        // ⌘ held at the drop would mean "move" and be refused.
         return .copy
     }
 

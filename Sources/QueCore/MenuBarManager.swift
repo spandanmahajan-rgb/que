@@ -215,7 +215,7 @@ public final class MenuBarManager: NSObject {
         }
     }
 
-    /// Small blue dot for the "Update to Que x…" menu item, matching the one in the menu bar icon.
+    /// Small blue dot for the "Update to Que x…" menu item, matching the blue menu bar icon.
     private static let blueDotImage: NSImage = {
         let image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
             NSColor.systemBlue.setFill()

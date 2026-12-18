@@ -45,7 +45,7 @@ HOW TO USE IT
 -------------
 1. Copy pictures the way you always do (right-click, then Copy Image, or
    press Command + C). Que appears next to your pointer and counts them.
-2. Tap the Control key (^) two times quickly. Que sticks under your pointer.
+2. Tap the Control key (bottom left of your keyboard) two times quickly. Que sticks under your pointer.
 3. Drag Que onto a Google Slides page, Keynote, Figma, Slack or WhatsApp
    and let go. Every picture lands at once.
 

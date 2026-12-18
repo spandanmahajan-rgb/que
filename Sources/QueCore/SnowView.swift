@@ -328,7 +328,7 @@ final class SnowBurst: NSObject {
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)   // above the opening preview, which would hide the crumbs
         panel.contentView?.wantsLayer = true
         guard let root = panel.contentView?.layer else { return }

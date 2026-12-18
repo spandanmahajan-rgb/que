@@ -377,13 +377,13 @@ public final class DeckQueueManager {
     // MARK: - Carry over an update (the only time Que's contents outlive a quit)
 
     private static let carryOverKey = "Que_carriedOverByUpdate"
-    private struct CarryOver: Codable { let savedAt: Date; let directory: URL; let items: [DeckItem]; let text: String }
+    private struct CarryOver: Codable { let savedAt: Date; let directory: URL; let items: [DeckItem]; let text: String; let textBits: Int? }
 
     /// Called just before an update quits Que: remembers what's in Que so the new version can pick it up.
     public func saveForUpdate(defaults: UserDefaults = .standard) {
         guard !isCompletelyEmpty else { return }
         utimes(sessionDirectory.path, nil)   // fresh, so the new copy's 24 h purge at launch leaves the folder alone
-        let saved = CarryOver(savedAt: Date(), directory: sessionDirectory, items: items, text: text)
+        let saved = CarryOver(savedAt: Date(), directory: sessionDirectory, items: items, text: text, textBits: textBits)
         defaults.set(try? JSONEncoder().encode(saved), forKey: Self.carryOverKey)
     }
 
@@ -399,7 +399,7 @@ public final class DeckQueueManager {
         sessionDirectory = saved.directory
         items = saved.items.filter { FileManager.default.fileExists(atPath: $0.fileURL.path) }
         items.forEach { DeckThumbnailCache.shared.prewarm($0.fileURL) }
-        if !saved.text.isEmpty { appendText(saved.text) }
+        if !saved.text.isEmpty { appendText(saved.text); textBits = saved.textBits ?? 1 }
         notifyObservers()
     }
 

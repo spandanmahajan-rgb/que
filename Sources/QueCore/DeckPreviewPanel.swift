@@ -5,9 +5,9 @@
 import AppKit
 import Foundation
 
-/// The deck preview (⌥-click on the pill). Same design system as the Pinterest board picker: native popover glass,
+/// The deck preview (click on the pill after ⌃⌃, or Grid in the Control Center). Same design system as the Pinterest board picker: native popover glass,
 /// a title header, and a grid of uniform square, aspect-filled thumbnails. Opens out of the pill's left corner and
-/// collapses back into it. Closes on: ⌥ + click, clicking outside, cursor wandering away (>90pt), or deck emptying.
+/// collapses back into it. Closes on: ⌥-click (kept from when ⌥ opened it), clicking outside, cursor wandering away (>90pt), or deck emptying.
 public final class DeckPreviewPanel: NSPanel {
     // Shared metrics with BoardPickerPanel so the two read as one family.
     private static let tile: CGFloat = 72
@@ -103,7 +103,7 @@ public final class DeckPreviewPanel: NSPanel {
         ignoresMouseEvents = false
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
 
         setupViews()
     }
@@ -286,8 +286,8 @@ public final class DeckPreviewPanel: NSPanel {
     }
 
     public override func sendEvent(_ event: NSEvent) {
-        // ⌥-click closes the preview, except on a thumbnail or a header button: ⌥ is often still held from the
-        // ⌥-click that opened it, and selecting/dragging/removing shouldn't require letting go first.
+        // ⌥-click closes the preview, except on a thumbnail or a header button. Kept from when ⌥-click opened it
+        // (before 2.17.0); harmless, and some people still close it this way.
         if event.type == .leftMouseDown && event.modifierFlags.contains(.option) && !isOnSelectableControl(event) {
             close()
             return
@@ -775,7 +775,7 @@ public final class DeckPreviewPanel: NSPanel {
             p.hasShadow = false
             p.ignoresMouseEvents = true
             p.isReleasedWhenClosed = false
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
             p.contentView?.wantsLayer = true
             p.contentView?.layerUsesCoreImageFilters = true   // AppKit ignores layer filters without it
             flyPanel = p

@@ -44,7 +44,7 @@ Designers, researchers, and creators gathering visual references suffer from con
 | **Pinterest to GIF** | Copy Pin URL (`⌘C`) | Detects Pinterest video pin URLs, extracts the MP4/HLS stream, clips up to 4s, converts to high-framerate looping GIF, and queues it. While a video or pin is on its way, Que says so ("Making a GIF / Saving it a spot in Que.") and its dot turns grey and hops until it lands; failures are announced. |
 | **Pinterest Boards** | Copy a board link | Que offers the board ("48 pins in “Board”"). Tap `⌃` twice, then click to open a picker to choose pins; click and hold adds its pins to Que (skipping any already there). Public boards only; up to 100 at a time, "Load More Pins" for the rest. Copying the same board again within 30 minutes reuses what Que already loaded. When Pinterest says to wait, Que waits (answering board and pin links itself) instead of asking again. |
 | **Que Messages** | Automatic | Status and errors appear inside Que itself, which grows from its left edge to fit the text (e.g. "Pinterest is limiting requests"). |
-| **Call Que Over** | Tap `⌃` twice | Que snaps under the pointer and stays (a soft ripple glows out from its dot) until a drop or another double-tap; while snapped, click = Preview Grid. Detected by polling the modifier state, no permissions. Holding `⌥` did this until v2.17.0 (it was a choice from v2.8.0); it was removed because it fought `⌥`-drag duplicating in Slides and Figma. People who used `⌥` see "Tap ⌃ twice to call Que / Holding ⌥ doesn't anymore." once after updating. |
+| **Call Que Over** | Tap `⌃` twice | Que snaps under the pointer and stays (a soft ripple glows out from its dot) until a drop or another double-tap; while snapped, click = Preview Grid. Detected by polling the modifier state, no permissions. Holding `⌥` did this until v2.17.0 (it was a choice from v2.8.0); it was removed because it fought `⌥`-drag duplicating in Slides and Figma. People who used `⌥` see "Tap Control twice to call Que / Holding ⌥ doesn't anymore." once after updating. |
 | **Drop Anywhere** | Tap `⌃` twice, then drag | Tap `⌃` twice to snap Que to the mouse, drag it onto Google Slides, Keynote, Figma or a chat like WhatsApp, and let go. Everything lands at once. `⌘` no longer moves Que (since v2.5), so `⌘`-click in browsers and design apps never lands on it. While you select text or drag something else, Que keeps following the pointer instead of freezing in place. |
 | **Copy All** | Control Center or right-click menu | Puts every image in Que on the clipboard for pasting. (The `⌘ + Click` gesture for this was removed in v2.5: dragging Que drops into chats directly.) |
 | **Edit GIF** | Hover a GIF in the Preview Grid, click the pencil | The preview expands into a small editor with the whole source video as a filmstrip. Drag the edges, or the highlighted part, to choose another 0.5 to 8 seconds, check it in the loop, then Update GIF swaps it in place (same spot, nothing duplicated). Cancel or a failure keeps the original. Que keeps the downloaded video next to its GIF until the GIF leaves Que. |
@@ -226,7 +226,7 @@ The entire build, codesigning, packaging, git tagging, and GitHub release is aut
 
 ## 7. Current Project State & Ongoing Discussions
 
-* **Current Released Version**: **v2.17.0**
+* **Current Released Version**: **v2.17.1**
 * **Repository**: `spandanmahajan-rgb/que` (renamed from `cursor-deck`; GitHub redirects the old address)
 * **Under Discussion**: nothing open right now.
 

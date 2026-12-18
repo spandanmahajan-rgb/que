@@ -9,7 +9,7 @@ import Foundation
 public final class UpdateManager {
     public static let shared = UpdateManager()
 
-    public static let currentVersion = "2.17.0"
+    public static let currentVersion = "2.17.1"
     public static let repoOwner = "spandanmahajan-rgb"
     public static let repoName = "que"
 
@@ -64,27 +64,24 @@ public final class UpdateManager {
     private static let nudgesShownKey = "Que_updateNudgesShown"
     private static let nextNudgeKey = "Que_updateNextNudgeAt"
 
-    /// Index of the nudge to show now, if one is due. Pure, for tests: `shown` = nudges already shown.
-    public static func dueNudge(shown: Int, nextAt: TimeInterval, now: TimeInterval) -> Int? {
-        shown < nudges.count && now >= nextAt ? shown : nil
-    }
-
     /// The nudge due now while an update waits, marked as shown (call only when it will really be shown).
     public func takeDueNudge(now: Date = Date()) -> PillNotice? {
-        guard availableVersion != nil else { return nil }
-        let defaults = UserDefaults.standard
-        let shown = defaults.integer(forKey: Self.nudgesShownKey)
-        var nextAt = defaults.double(forKey: Self.nextNudgeKey)
-        if nextAt == 0 {   // version remembered from before nudges existed: start the schedule now
-            nextAt = now.timeIntervalSince1970 + Self.nudgeGaps[0]
-            defaults.set(nextAt, forKey: Self.nextNudgeKey)
-        }
-        guard let i = Self.dueNudge(shown: shown, nextAt: nextAt, now: now.timeIntervalSince1970) else { return nil }
-        defaults.set(i + 1, forKey: Self.nudgesShownKey)
-        if i + 1 < Self.nudgeGaps.count {
-            defaults.set(now.timeIntervalSince1970 + Self.nudgeGaps[i + 1], forKey: Self.nextNudgeKey)
-        }
+        guard availableVersion != nil, let i = Self.takeDueNudge(defaults: .standard, now: now) else { return nil }
         return PillNotice(Self.nudges[i], tone: .update, duration: 8)
+    }
+
+    /// Index of the nudge due at `now`, if any, recorded as shown and the next one scheduled. `defaults` for tests.
+    public static func takeDueNudge(defaults: UserDefaults, now: Date) -> Int? {
+        let shown = defaults.integer(forKey: nudgesShownKey), t = now.timeIntervalSince1970
+        var nextAt = defaults.double(forKey: nextNudgeKey)
+        if nextAt == 0 {   // version remembered from before nudges existed: start the schedule now
+            nextAt = t + nudgeGaps[0]
+            defaults.set(nextAt, forKey: nextNudgeKey)
+        }
+        guard shown < nudges.count, t >= nextAt else { return nil }
+        defaults.set(shown + 1, forKey: nudgesShownKey)
+        if shown + 1 < nudgeGaps.count { defaults.set(t + nudgeGaps[shown + 1], forKey: nextNudgeKey) }
+        return shown
     }
 
     /// Checks shortly after launch, then keeps checking while Que runs (people rarely quit a menu bar app), and when the
@@ -174,7 +171,7 @@ public final class UpdateManager {
             return
         }
 
-        // Background checks only light the blue dot; the window opens when the user chooses Check for Updates.
+        // Background checks only turn the icon blue (and start the nudges); the window opens from the menu bar.
         guard userInitiated else { return }
 
         // Newer version found!
@@ -233,7 +230,7 @@ public final class UpdateManager {
                 NSWorkspace.shared.open(fallbackWebURL)
             }
         }
-        // "Later": nothing else happens; the blue dot stays until the update is installed.
+        // "Later": nothing else happens; the icon stays blue until the update is installed.
     }
 
     /// The release notes as short items for the update window. Notes are written as "- " lines; markdown markers are

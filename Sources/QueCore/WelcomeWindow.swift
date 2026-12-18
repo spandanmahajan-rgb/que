@@ -14,8 +14,8 @@ public final class WelcomeWindowController: NSObject, NSWindowDelegate {
     static let lastCopyKey = "Que_lastLaunchedCopy"
     /// Written by Que's updater just before it swaps in a new version, so that launch doesn't count as an install.
     public static let updateInProgressKey = "Que_updateInProgress"
-    /// Set once the welcome with the "How should Que come to you?" choice has been shown. People who installed before
-    /// that choice existed see the welcome once after updating, so they get to pick too.
+    /// Set once the welcome has been shown since 2.8.0. People who installed before then see it once after updating,
+    /// which now teaches them ⌃⌃ (the "How should Que come to you?" choice page it was named for is gone).
     static let callChoiceShownKey = "Que_callChoiceShown"
 
     /// Window content width in points; the height follows the content.
@@ -418,6 +418,13 @@ struct WelcomeView: View {
                                : CGSize(width: tip.x + 22, height: tip.y + 12))   // beside the pointer, as it follows
                 .animation(snapAnimation, value: caught)
             pointerGlyph.offset(x: tip.x - 5, y: tip.y - 4)
+            HStack(spacing: 6) {
+                ControlKeycap(scale: 1.4)
+                ControlKeycap(scale: 1.4)
+                Text("Bottom left of your keyboard").font(.caption).foregroundColor(.secondary)
+            }
+            .padding(10)
+            .frame(maxHeight: .infinity, alignment: .bottomLeading)
         }
     }
 

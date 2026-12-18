@@ -31,11 +31,11 @@ public struct PillNotice {
     public let detail: String?
     public let tone: Tone
     /// Seconds before the notice leaves on its own; `nil` keeps it until it is replaced or dismissed.
-    /// The timer pauses while ⌥ is held (or Que is snapped by ⌃⌃), so a notice can't vanish while you're reaching for it.
+    /// The timer pauses while Que is snapped by ⌃⌃, so a notice can't vanish while you're reaching for it.
     public let duration: TimeInterval?
-    /// Runs on ⌥-click on the pill while the notice is showing.
+    /// Runs on a click on the snapped (⌃⌃) pill while the notice is showing.
     public let primaryAction: (() -> Void)?
-    /// Runs on ⌥-click and hold on the pill while the notice is showing (or ⌥-click when there's no primary action).
+    /// Runs on click and hold on the snapped pill while the notice is showing (or a click when there's no primary action).
     public let alternateAction: (() -> Void)?
 
     public init(
@@ -109,13 +109,13 @@ public extension PillNotice {
     static func boardOffer(name: String, pinCount: Int, cap: Int,
                            addAll: @escaping () -> Void, choose: @escaping () -> Void) -> PillNotice {
         let pins = pinCount == 1 ? "1 pin" : "\(pinCount) pins"
-        let addHint = pinCount > cap ? "hold to add the first \(cap)" : "hold to add all"
-        // ⌥-click opens the picker, like ⌥-click opens the preview of what's in Que; holding the click adds the batch.
+        let addHint = pinCount > cap ? "hold for first \(cap)" : "hold to add all"
+        // A click (after ⌃⌃) opens the picker, as it opens the preview of what's in Que; holding the click adds the batch.
         return PillNotice("\(pins) in “\(name)”", detail: "\(QueControls.clickPhrase) to choose, \(addHint)",
                           tone: .neutral, duration: 10, primaryAction: choose, alternateAction: addAll)
     }
 
-    /// Shown the moment ⌥-click lands, while the board's pins are still being listed (replaces the offer in place).
+    /// Shown the moment the click lands, while the board's pins are still being listed (replaces the offer in place).
     static func boardPreparing(name: String) -> PillNotice {
         PillNotice("“\(name)” is joining Que", detail: "Getting pins…", tone: .neutral, duration: nil)
     }
@@ -145,7 +145,7 @@ public extension PillNotice {
         return PillNotice("\(pins(added)) from “\(name)” joined Que", tone: .success, duration: 2)
     }
 
-    /// The board link was copied again and its pins are all still in the deck. ⌥-click still opens the picker.
+    /// The board link was copied again and its pins are all still in the deck. A click still opens the picker.
     static func boardAlreadyAdded(name: String, choose: @escaping () -> Void) -> PillNotice {
         PillNotice("“\(name)” is already in Que", detail: "\(QueControls.clickPhrase) to choose pins anyway",
                    tone: .neutral, duration: 4, alternateAction: choose)
@@ -208,7 +208,7 @@ public extension PillNotice {
 
     /// Once, after updating, for someone who used to hold ⌥ to call Que over.
     static func optionRetired() -> PillNotice {
-        PillNotice("Tap ⌃ twice to call Que", detail: "Holding ⌥ doesn't anymore.", tone: .neutral, duration: 10)
+        PillNotice("Tap Control twice to call Que", detail: "Holding ⌥ doesn't anymore.", tone: .neutral, duration: 10)
     }
 
     static func pinFailed() -> PillNotice {

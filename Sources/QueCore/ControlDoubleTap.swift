@@ -72,7 +72,7 @@ public enum QueControls {
     /// Was the user's choice (false = hold ⌥). Now only read once, to tell former ⌥ users that ⌥ no longer calls Que.
     static let doubleTapKey = "Que_doubleTapControl"
     /// The short form used inside notices. Spelled out: at notice size "⌃⌃" looks like "^^".
-    static let clickPhrase = "Tap ⌃ twice, then click"
+    static let clickPhrase = "Tap Control twice, then click"
 
     /// True once, for someone who held ⌥ before 2.17.0: they get one heads-up in Que. Call at launch before the
     /// welcome check (which marks a brand-new install as seen). Records the answer, so it's never true again.
