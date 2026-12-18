@@ -374,6 +374,35 @@ public final class DeckQueueManager {
         }
     }
 
+    // MARK: - Carry over an update (the only time Que's contents outlive a quit)
+
+    private static let carryOverKey = "Que_carriedOverByUpdate"
+    private struct CarryOver: Codable { let savedAt: Date; let directory: URL; let items: [DeckItem]; let text: String }
+
+    /// Called just before an update quits Que: remembers what's in Que so the new version can pick it up.
+    public func saveForUpdate(defaults: UserDefaults = .standard) {
+        guard !isCompletelyEmpty else { return }
+        utimes(sessionDirectory.path, nil)   // fresh, so the new copy's 24 h purge at launch leaves the folder alone
+        let saved = CarryOver(savedAt: Date(), directory: sessionDirectory, items: items, text: text)
+        defaults.set(try? JSONEncoder().encode(saved), forKey: Self.carryOverKey)
+    }
+
+    /// Call once at launch. Takes back what `saveForUpdate` remembered, if it's from the last 10 minutes (an update
+    /// that never restarted must not bring old images back days later). Forgets it either way.
+    public func restoreAfterUpdate(defaults: UserDefaults = .standard, now: Date = Date()) {
+        let data = defaults.data(forKey: Self.carryOverKey)
+        defaults.removeObject(forKey: Self.carryOverKey)
+        guard let saved = data.flatMap({ try? JSONDecoder().decode(CarryOver.self, from: $0) }),
+              now.timeIntervalSince(saved.savedAt) < 600, now >= saved.savedAt,
+              FileManager.default.fileExists(atPath: saved.directory.path) else { return }
+        try? FileManager.default.removeItem(at: sessionDirectory)   // the new, still-empty folder
+        sessionDirectory = saved.directory
+        items = saved.items.filter { FileManager.default.fileExists(atPath: $0.fileURL.path) }
+        items.forEach { DeckThumbnailCache.shared.prewarm($0.fileURL) }
+        if !saved.text.isEmpty { appendText(saved.text) }
+        notifyObservers()
+    }
+
     public func cleanup() {
         try? FileManager.default.removeItem(at: sessionDirectory)
     }

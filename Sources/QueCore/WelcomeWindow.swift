@@ -102,8 +102,8 @@ public final class WelcomeWindowController: NSObject, NSWindowDelegate {
 
 // MARK: - Welcome + tour
 
-/// Page 0 is the welcome; "Start Queing" walks through a short tour: copy, choose how Que comes to you, practise the
-/// moves with the real keys, then the menu bar.
+/// Page 0 is the welcome; "Start Queing" walks through a short tour: copy, practise the moves with the real keys,
+/// then the menu bar.
 struct WelcomeView: View {
     var onStart: () -> Void            // closes the window (close button / finished)
     var onOpenQue: () -> Void = {}     // last page: close and open the menu bar panel
@@ -113,8 +113,6 @@ struct WelcomeView: View {
     /// The logo animation plays once per window; coming back to this page shows the finished logo and text.
     @State private var introPlayed = false
     @State private var textVisible = false
-    /// How Que comes to the user (QueControls); the tour only ever shows this way.
-    @State private var usesDoubleTap = QueControls.usesDoubleTap
     @StateObject private var practice = TourPractice()
     @State private var practiced: Set<TourPage> = []
     @State private var hintPage: TourPage?
@@ -223,17 +221,17 @@ struct WelcomeView: View {
 
     // MARK: Tour
 
-    /// The tour after the welcome. The user picks how Que comes to them, then practises with the real keys and
-    /// pointer on a little desk (the real badge isn't involved: Que is usually empty on a fresh install).
+    /// The tour after the welcome. The user practises with the real keys and pointer on a little desk (the real
+    /// badge isn't involved: Que is usually empty on a fresh install).
     enum TourPage: Int, CaseIterable {
-        case copy = 1, choose, callOver, drag, closerLook, shake, menuBar
+        case copy = 1, callOver, drag, closerLook, shake, menuBar
     }
     static let tourCount = TourPage.allCases.count
 
     @ViewBuilder
     private func tourPage(_ index: Int) -> some View {
         let p = TourPage(rawValue: index) ?? .copy
-        if p == .choose { choosePage } else { standardPage(p) }
+        standardPage(p)
     }
 
     private func standardPage(_ p: TourPage) -> some View {
@@ -288,7 +286,6 @@ struct WelcomeView: View {
     private func title(_ p: TourPage) -> String {
         switch p {
         case .copy: return "Copy what catches your eye"
-        case .choose: return "How should Que come to you?"
         case .callOver: return "Bring Que to your pointer"
         case .drag: return "Drag Que onto a slide"
         case .closerLook: return "Click Que to see inside"
@@ -300,13 +297,9 @@ struct WelcomeView: View {
     private func instruction(_ p: TourPage) -> String {
         switch p {
         case .copy: return "Every image you copy joins Que, the small badge next to your pointer."
-        case .choose: return ""
-        case .callOver: return usesDoubleTap ? "Try it: tap the Control key (⌃) twice, quickly. Que jumps under your pointer."
-                                             : "Try it: hold the Option key (⌥). Que jumps under your pointer."
-        case .drag: return usesDoubleTap ? "Try it: tap the Control key twice, then drag Que onto the slide on the right."
-                                         : "Try it: hold the Option key and drag Que onto the slide on the right."
-        case .closerLook: return usesDoubleTap ? "Try it: tap the Control key twice, then click Que."
-                                               : "Try it: hold the Option key and click Que."
+        case .callOver: return "Try it: tap the Control key (⌃) twice, quickly. Que jumps under your pointer."
+        case .drag: return "Try it: tap the Control key twice, then drag Que onto the slide on the right."
+        case .closerLook: return "Try it: tap the Control key twice, then click Que."
         case .shake: return "Try it: move the pointer quickly left and right a few times."
         case .menuBar: return "Click the Que icon at the top of your screen to pause Que, change settings or see tips."
         }
@@ -314,14 +307,14 @@ struct WelcomeView: View {
 
     private func success(_ p: TourPage) -> String {
         switch p {
-        case .callOver: return usesDoubleTap ? "Nice. Tap the Control key twice to send it back." : "Nice. Let go and Que steps aside."
+        case .callOver: return "Nice. Tap the Control key twice to send it back."
         case .drag: return "All 3 images landed at once."
         case .closerLook: return "Pick images here to drag or remove."
         default: return "Que is empty again."
         }
     }
 
-    private var keyHint: String { usesDoubleTap ? "First tap the Control key twice." : "Keep holding the Option key as you try." }
+    private let keyHint = "First tap the Control key twice."
 
     /// One line under the instruction: a check once the move worked, a nudge if the key was missing. Fixed height,
     /// so nothing jumps when it changes.
@@ -359,74 +352,6 @@ struct WelcomeView: View {
     private func nudge(_ p: TourPage) {
         hintPage = p
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { if hintPage == p { hintPage = nil } }
-    }
-
-    // MARK: Choose
-
-    private var choosePage: some View {
-        VStack(spacing: 0) {
-            Text("How should Que come to you?")
-                .font(.title2.weight(.bold))
-                .multilineTextAlignment(.center)
-                .padding(.top, 48)
-
-            VStack(spacing: 10) {
-                choiceCard(doubleTap: false, keys: "⌥", title: "Hold the Option key",
-                           line: "Que comes to your pointer while you hold the key.")
-                choiceCard(doubleTap: true, keys: "⌃⌃", title: "Tap the Control key twice",
-                           line: "Que comes and stays until you tap twice again. Handy if you use the Option key in Figma or Slides.")
-            }
-            .padding(.top, 20)
-            .padding(.horizontal, 28)
-
-            Text("You can change this later from the menu bar.")
-                .font(.footnote)
-                .foregroundColor(.secondary)
-                .padding(.top, 14)
-
-            Spacer()
-        }
-    }
-
-    private func choiceCard(doubleTap: Bool, keys: String, title: String, line: String) -> some View {
-        let isChosen = usesDoubleTap == doubleTap
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return Button(action: { choose(doubleTap: doubleTap) }) {
-            HStack(alignment: .center, spacing: 12) {
-                KeycapBadgeView(keys).scaleEffect(1.4).frame(width: 46)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline).foregroundColor(.primary)
-                    Text(line)
-                        .font(.callout)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundColor(isChosen ? .accentColor : Color.primary.opacity(0.25))
-            }
-            .padding(12)
-            .background(shape.fill(isChosen ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.035)))
-            .overlay(shape.strokeBorder(isChosen ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: isChosen ? 1.5 : 1))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(line)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
-    }
-
-    /// Saves the choice right away (closing the window mid-tour keeps it) and resets the practice for the new way.
-    private func choose(doubleTap: Bool) {
-        guard doubleTap != usesDoubleTap else { return }
-        withAnimation(.easeOut(duration: 0.15)) { usesDoubleTap = doubleTap }
-        QueControls.usesDoubleTap = doubleTap
-        practice.usesDoubleTap = doubleTap
-        practiced = []
-        landed = false
-        gridOpen = false
-        shaken = false
     }
 
     // MARK: Practice desks
@@ -481,7 +406,7 @@ struct WelcomeView: View {
     }
 
     private var snapAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.86) }
-    private var badgeShines: Bool { usesDoubleTap && practice.isCatching }
+    private var badgeShines: Bool { practice.isCatching }
 
     /// Que follows beside a pointer; calling it over pulls it under the pointer, the way the real badge snaps.
     private var callOverDesk: some View {
@@ -661,11 +586,10 @@ struct WelcomeView: View {
 }
 
 /// Watches the real keys and pointer for the tour's practice pages, the same permission-free way the badge does:
-/// polled ⌥ (or ⌃⌃ via ControlDoubleTap), and pointer shakes. Runs while the welcome window is open.
+/// ⌃⌃ via ControlDoubleTap, and pointer shakes. Runs while the welcome window is open.
 final class TourPractice: ObservableObject {
     @Published private(set) var isCatching = false
     @Published private(set) var shakes = 0
-    var usesDoubleTap = QueControls.usesDoubleTap { didSet { release() } }
     var watchesShake = false
 
     private var tapSnapped = false
@@ -695,13 +619,8 @@ final class TourPractice: ObservableObject {
     }
 
     private func tick() {
-        let caught: Bool
-        if usesDoubleTap {
-            if doubleTap.poll() { tapSnapped.toggle() }
-            caught = tapSnapped
-        } else {
-            caught = CGEventSource.flagsState(.hidSystemState).contains(.maskAlternate)
-        }
+        if doubleTap.poll() { tapSnapped.toggle() }
+        let caught = tapSnapped
         if caught != isCatching { isCatching = caught }
         if watchesShake { shakeDetector.observe(x: NSEvent.mouseLocation.x) }
     }

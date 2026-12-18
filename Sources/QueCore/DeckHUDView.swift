@@ -226,7 +226,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         setAccessibilityRole(.button)
         setAccessibilityLabel("Que")
         setAccessibilityValue("0 items")
-        setAccessibilityHelp("Press to copy everything in Que. \(QueControls.usesDoubleTap ? "Tap the Control key twice, then click" : "Hold the Option key and click") to see what's inside.")
+        setAccessibilityHelp("Press to copy everything in Que. Tap the Control key twice, then click to see what's inside.")
         for subview in [dotView, countLabel, noticeClipView, noticeStack, noticeMessageLabel, noticeDetailLabel, bevel] {
             subview.setAccessibilityElement(false)
         }
@@ -540,6 +540,15 @@ public final class DeckHUDView: NSView, NSDraggingSource {
     /// The badge's own strong ease-out (arrive, pop, catch, settle): one place to retune how it feels.
     static let settleCurve = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
 
+    /// Opening the preview from a full snow badge: the snow bursts out of it. Call while the badge is still on screen.
+    public func burstSnowIfFull() {
+        guard let window = window, snowView.takeBurst() else { return }
+        SnowBurst.play(around: window.frame, dark: isDarkLook)
+    }
+
+    /// The badge is back after the preview: its snow rises again.
+    public func refillSnow() { snowView.refill() }
+
     /// After the preview collapses into the badge: its glass is already in place, so only the dot and count fade in.
     public func fadeInContents() {
         let views: [NSView] = [dotView, countLabel, textIcon]
@@ -780,7 +789,7 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         // A previous hold may still be settling; it belongs to that press, not this one.
         if longPress == .fired || longPress == .cancelled { longPress = .idle }
         if let notice = activeNotice, notice.hasActions {
-            clickHadOption = event.modifierFlags.contains(.option) || isTapSnapped
+            clickHadOption = isTapSnapped   // "caught" (the name is from when ⌥ did this)
             clickHadShift = event.modifierFlags.contains(.shift)
             dragStartScreenPoint = NSEvent.mouseLocation
             isDraggingSessionActive = false
@@ -791,8 +800,8 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         guard let qm = queueManager, !qm.isCompletelyEmpty else { return }
         dragStartScreenPoint = NSEvent.mouseLocation
         isDraggingSessionActive = false
-        // Remember ⌥ at press time (user may release it before mouse-up)
-        clickHadOption = event.modifierFlags.contains(.option) || isTapSnapped
+        // Remember at press time whether Que was caught (⌃⌃), as a drop can end the snap before mouse-up
+        clickHadOption = isTapSnapped
     }
 
     public override func mouseDragged(with event: NSEvent) {
@@ -801,11 +810,9 @@ public final class DeckHUDView: NSView, NSDraggingSource {
         let currentScreenPoint = NSEvent.mouseLocation
         let dist = hypot(currentScreenPoint.x - dragStartScreenPoint.x, currentScreenPoint.y - dragStartScreenPoint.y)
 
-        // When ⌥ is held (the only way to catch the pill), allow a generous 20pt
-        // threshold so trackpad clicks and resting fingers don't start an accidental drag.
-        let isModifierHeld = event.modifierFlags.contains(.option) || isTapSnapped
-            || CGEventSource.flagsState(.hidSystemState).contains(.maskAlternate)
-        let threshold: CGFloat = isModifierHeld ? 20.0 : 4.0
+        // When caught by ⌃⌃, allow a generous 20pt threshold so trackpad clicks and resting fingers don't start an
+        // accidental drag.
+        let threshold: CGFloat = isTapSnapped ? 20.0 : 4.0
 
         guard dist > threshold else { return }
         // Moving off turns a hold into a drag: no "add all".

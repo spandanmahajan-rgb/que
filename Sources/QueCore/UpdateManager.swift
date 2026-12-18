@@ -9,24 +9,26 @@ import Foundation
 public final class UpdateManager {
     public static let shared = UpdateManager()
 
-    public static let currentVersion = "2.16.1"
+    public static let currentVersion = "2.17.0"
     public static let repoOwner = "spandanmahajan-rgb"
     public static let repoName = "que"
 
     private let latestReleaseURL = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest")!
 
     private var isChecking = false
+    /// Runs just before an update quits Que to swap itself (main.swift saves Que's contents here).
+    public var willQuitToUpdate: (() -> Void)?
     private var periodicTimer: Timer?
-    /// Background checks run at most this often. Was 24 h: a release then took up to a day to light the blue dot
-    /// (users only saw it after choosing Check for Updates). Hourly is far inside GitHub's 60 requests/hour limit.
-    static let backgroundCheckInterval: TimeInterval = 3600
+    /// Background checks run at most this often. Was 24 h, then 1 h; 15 min so a release reaches people soon after it
+    /// ships. 4 requests an hour is well inside GitHub's 60 requests/hour limit.
+    static let backgroundCheckInterval: TimeInterval = 900
 
     /// Posted on the main queue whenever `availableVersion` changes (menu bar dot, Control Center, quick menu).
     public static let availabilityDidChange = Notification.Name("QueUpdateAvailabilityDidChange")
     private static let availableVersionKey = "Que_availableUpdateVersion"
 
-    /// A newer version found by any check, remembered across launches (a background check runs at most once an hour),
-    /// or nil when Que is up to date. Shown as a blue dot in the menu bar icon; nothing pops up on its own.
+    /// A newer version found by any check, remembered across launches (background checks run every 15 minutes),
+    /// or nil when Que is up to date. Turns the menu bar icon blue, and the floating Que nudges (`takeDueNudge`).
     public private(set) var availableVersion: String? = {
         guard let stored = UserDefaults.standard.string(forKey: availableVersionKey),
               UpdateManager.compare(stored, currentVersion) > 0 else { return nil }
@@ -38,14 +40,55 @@ public final class UpdateManager {
         availableVersion = version
         if let version = version {
             UserDefaults.standard.set(version, forKey: Self.availableVersionKey)
+            // A newly found version starts its nudges over: the first one 30 min from now.
+            UserDefaults.standard.set(0, forKey: Self.nudgesShownKey)
+            UserDefaults.standard.set(Date().timeIntervalSince1970 + Self.nudgeGaps[0], forKey: Self.nextNudgeKey)
         } else {
             UserDefaults.standard.removeObject(forKey: Self.availableVersionKey)
         }
         NotificationCenter.default.post(name: Self.availabilityDidChange, object: self)
     }
 
+    // MARK: - Nudges
+
+    /// Messages in the floating Que while an update waits, each a little louder than the last. Nothing to click:
+    /// updating happens from the blue menu bar icon (owner's call).
+    public static let nudges = [
+        "Hey! Que has an update",
+        "Umm, excuse me? Update please",
+        "UGH, just update me already",
+    ]
+    /// Wait before each nudge, counted from the previous one (the first from when the update was found):
+    /// 30 min, 1 h and 5 h after finding it when nothing gets in the way.
+    public static let nudgeGaps: [TimeInterval] = [30 * 60, 30 * 60, 4 * 3600]
+    private static let nudgesShownKey = "Que_updateNudgesShown"
+    private static let nextNudgeKey = "Que_updateNextNudgeAt"
+
+    /// Index of the nudge to show now, if one is due. Pure, for tests: `shown` = nudges already shown.
+    public static func dueNudge(shown: Int, nextAt: TimeInterval, now: TimeInterval) -> Int? {
+        shown < nudges.count && now >= nextAt ? shown : nil
+    }
+
+    /// The nudge due now while an update waits, marked as shown (call only when it will really be shown).
+    public func takeDueNudge(now: Date = Date()) -> PillNotice? {
+        guard availableVersion != nil else { return nil }
+        let defaults = UserDefaults.standard
+        let shown = defaults.integer(forKey: Self.nudgesShownKey)
+        var nextAt = defaults.double(forKey: Self.nextNudgeKey)
+        if nextAt == 0 {   // version remembered from before nudges existed: start the schedule now
+            nextAt = now.timeIntervalSince1970 + Self.nudgeGaps[0]
+            defaults.set(nextAt, forKey: Self.nextNudgeKey)
+        }
+        guard let i = Self.dueNudge(shown: shown, nextAt: nextAt, now: now.timeIntervalSince1970) else { return nil }
+        defaults.set(i + 1, forKey: Self.nudgesShownKey)
+        if i + 1 < Self.nudgeGaps.count {
+            defaults.set(now.timeIntervalSince1970 + Self.nudgeGaps[i + 1], forKey: Self.nextNudgeKey)
+        }
+        return PillNotice(Self.nudges[i], tone: .update, duration: 8)
+    }
+
     /// Checks shortly after launch, then keeps checking while Que runs (people rarely quit a menu bar app), and when the
-    /// Control Center opens. Each background check is throttled to once an hour.
+    /// Control Center opens. Each background check is throttled to once every 15 minutes.
     public func startBackgroundChecks() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
             self?.checkForUpdates(userInitiated: false)
@@ -54,7 +97,7 @@ public final class UpdateManager {
         periodicTimer = Timer.scheduledTimer(withTimeInterval: Self.backgroundCheckInterval, repeats: true) { [weak self] _ in
             self?.checkForUpdates(userInitiated: false)
         }
-        periodicTimer?.tolerance = 600
+        periodicTimer?.tolerance = 120
     }
 
     private init() {}
@@ -63,7 +106,7 @@ public final class UpdateManager {
     /// - Parameter userInitiated: If true, shows an alert when already up-to-date or on error. If false, fails silently.
     public func checkForUpdates(userInitiated: Bool) {
         if !userInitiated {
-            // Background check: throttle to at most once an hour (backgroundCheckInterval)
+            // Background check: throttle to at most once per backgroundCheckInterval
             let lastCheck = UserDefaults.standard.double(forKey: "CursorDeck_lastBackgroundCheck")
             let now = Date().timeIntervalSince1970
             if now - lastCheck < Self.backgroundCheckInterval - 60 {
@@ -445,6 +488,7 @@ public final class UpdateManager {
                     try? relauncher.run()
                     try? fm.removeItem(at: tempExtractDir)
                     try? fm.removeItem(at: downloadedFile)
+                    willQuitToUpdate?()
                     NSApplication.shared.terminate(nil)
                     return
                 }
@@ -511,6 +555,7 @@ public final class UpdateManager {
         do {
             try relauncher.run()
             log("swap script started; quitting so it can replace the app")
+            willQuitToUpdate?()
             NSApplication.shared.terminate(nil)
         } catch {
             try? fm.removeItem(at: tempExtractDir)

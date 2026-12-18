@@ -657,16 +657,25 @@ func testHoldAddsWholeBoard() {
 
 func testCallStyleWording() {
     print("Running testCallStyleWording...")
-    defer { UserDefaults.standard.removeObject(forKey: "Que_doubleTapControl") }
-    for doubleTap in [false, true] {
-        QueControls.usesDoubleTap = doubleTap
-        let other = doubleTap ? "⌥-click" : "⌃"
-        let notices = [PillNotice.boardOffer(name: "B", pinCount: 200, cap: 100, addAll: {}, choose: {}),
-                       PillNotice.boardAlreadyAdded(name: "B", choose: {}), PillNotice.gifEditFailed()]
-        for n in notices { assert(!(n.detail ?? "").contains(other), "Notice mixes ways: \(n.detail ?? "")") }
-    }
+    // ⌃⌃ is the only way to call Que over (2.17.0): no how-to text may still say ⌥ or Option.
+    let notices = [PillNotice.boardOffer(name: "B", pinCount: 200, cap: 100, addAll: {}, choose: {}),
+                   PillNotice.boardAlreadyAdded(name: "B", choose: {}), PillNotice.gifEditFailed()]
+    var texts: [String] = notices.map { $0.detail ?? "" }
+    texts += UpdateManager.nudges
+    texts += DeckControlCenterView.guideTexts
+    for t in texts { assert(!t.contains("⌥") && !t.contains("Option"), "Still mentions ⌥: \(t)") }
     assert(PillNotice.boardOffer(name: "B", pinCount: 5, cap: 100, addAll: {}, choose: {}).detail
-           == "⌃⌃ then click to choose, hold to add all", "⌃⌃ wording")
+           == "Tap ⌃ twice, then click to choose, hold to add all", "⌃⌃ wording")
+
+    // The one heads-up: only for someone who used Que on ⌥, only once.
+    func fresh() -> UserDefaults { UserDefaults(suiteName: "que-opt-\(UUID().uuidString)")! }
+    let brandNew = fresh()
+    assert(!QueControls.takeOptionRetiredNotice(defaults: brandNew), "A new Mac never held ⌥")
+    let optionUser = fresh(); optionUser.set("123", forKey: "Que_lastLaunchedCopy")
+    assert(QueControls.takeOptionRetiredNotice(defaults: optionUser), "Used Que on ⌥: told once")
+    assert(!QueControls.takeOptionRetiredNotice(defaults: optionUser), "...and never again")
+    let tapUser = fresh(); tapUser.set("123", forKey: "Que_lastLaunchedCopy"); tapUser.set(true, forKey: "Que_doubleTapControl")
+    assert(!QueControls.takeOptionRetiredNotice(defaults: tapUser), "Already on ⌃⌃: nothing changes for them")
     print("✅ testCallStyleWording passed!")
 }
 
@@ -681,6 +690,10 @@ func testSnowPlaysOnceADay() {
     assert(snow.isHidden && UserDefaults.standard.object(forKey: SnowView.doneKey) == nil, "An empty Que at launch doesn't end the snow")
     snow.setCount(3)
     assert(!snow.isHidden, "Images bring snow")
+    assert(!snow.takeBurst(), "No burst until the badge is full")
+    snow.setCount(9)
+    assert(snow.takeBurst(), "A full badge bursts when the preview opens")
+    assert(!snow.takeBurst(), "Only once until the snow is back")
     snow.setCount(0)
     assert(snow.isHidden && UserDefaults.standard.object(forKey: SnowView.doneKey) != nil, "Clearing Que ends today's snow")
     snow.setCount(2)
@@ -739,8 +752,6 @@ func testPinterestWaitIsRemembered() {
 
 func testSnapEndsWhenQueEmpties() {
     print("Running testSnapEndsWhenQueEmpties...")
-    QueControls.usesDoubleTap = true
-    defer { UserDefaults.standard.removeObject(forKey: "Que_doubleTapControl") }
     let queueManager = DeckQueueManager()
     defer { queueManager.cleanup() }
     let panel = CursorHUDPanel(queueManager: queueManager)
@@ -947,6 +958,12 @@ func testVersionCompare() {
     assert(UpdateManager.compare("2.6.0", "2.7.0") < 0)
     assert(UpdateManager.compare("2.6", "2.6.0") == 0, "Missing parts count as 0")
     assert(UpdateManager.compare("2.6.0", "2.6.0") == 0)
+    // Update nudges: one at a time, in order, only once due, and never past the last.
+    assert(UpdateManager.dueNudge(shown: 0, nextAt: 100, now: 99) == nil, "Not before it's due")
+    assert(UpdateManager.dueNudge(shown: 0, nextAt: 100, now: 100) == 0, "First nudge when due")
+    assert(UpdateManager.dueNudge(shown: 2, nextAt: 100, now: 500) == 2, "Next nudge in order, even if late")
+    assert(UpdateManager.dueNudge(shown: 3, nextAt: 0, now: 1e12) == nil, "Three nudges, then quiet")
+    assert(UpdateManager.nudges.count == UpdateManager.nudgeGaps.count)
     assert(UpdateManager.compare("2.7.0-beta", "2.6.0") > 0, "A suffix doesn't hide the last number")
     print("✅ testVersionCompare passed!")
 }
@@ -1386,6 +1403,35 @@ func testShakeNeedsIntent() {
 }
 
 /// Make GIF from selected images: one frame per image, each held the chosen seconds, all on the first image's canvas.
+func testUpdateCarriesQueOver() {
+    print("Running testUpdateCarriesQueOver...")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("que-carry-\(UUID().uuidString)")
+    let defaults = UserDefaults(suiteName: "que-carry-\(UUID().uuidString)")!
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let before = DeckQueueManager(sessionBaseDirectory: dir)
+    before.add(imageData: Data([1, 2, 3]))
+    before.add(imageData: Data([4, 5]), sourceVideo: URL(fileURLWithPath: "/tmp/v.mp4"))
+    before.appendText("hello")
+    before.saveForUpdate(defaults: defaults)
+
+    let after = DeckQueueManager(sessionBaseDirectory: dir)
+    after.restoreAfterUpdate(defaults: defaults)
+    assert(after.items == before.items, "Same images, same order, same GIF source after an update")
+    assert(after.text == "hello", "Collected text comes back too")
+    assert(after.sessionDirectory == before.sessionDirectory, "Keeps using the old folder, so new images join it")
+    after.restoreAfterUpdate(defaults: defaults)
+    assert(after.items.count == 2, "Restored once only")
+
+    before.saveForUpdate(defaults: defaults)
+    let late = DeckQueueManager(sessionBaseDirectory: dir)
+    late.restoreAfterUpdate(defaults: defaults, now: Date().addingTimeInterval(700))
+    assert(late.isCompletelyEmpty, "An old save (update that never restarted) brings nothing back")
+    let normal = DeckQueueManager(sessionBaseDirectory: dir)
+    normal.restoreAfterUpdate(defaults: defaults)
+    assert(normal.isCompletelyEmpty, "A normal launch starts empty")
+    print("✅ testUpdateCarriesQueOver passed!")
+}
+
 func testSlideshowGIF() {
     print("Running testSlideshowGIF...")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("que-slideshow-\(UUID().uuidString)")
@@ -1605,6 +1651,7 @@ testLateDataAndMissingFiles()
 testStreamOnlyPinsBecomeFiles()
 testTimelineInteractions()
 testSlideshowGIF()
+testUpdateCarriesQueOver()
 testShakeNeedsIntent()
 testReplaceGIFInPlace()
 testGIFSourceVideoCleanup()

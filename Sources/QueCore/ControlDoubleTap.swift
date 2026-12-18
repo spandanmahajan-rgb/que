@@ -66,22 +66,21 @@ extension ControlDoubleTap {
     }
 }
 
-/// How the user calls Que over: hold ⌥ (the original way), or tap ⌃ twice (Que then stays under the pointer until a
-/// drop or another double-tap, which leaves ⌥-drag free for duplicating in other apps). Chosen in the welcome tour
-/// or the Control Center; every how-to text reads from here so it only ever describes the chosen way.
+/// How the user calls Que over: tap ⌃ twice (Que then stays under the pointer until a drop or another double-tap).
+/// Holding ⌥ was the other way until 2.17.0; it got in the way of ⌥-drag (duplicate) in other apps, so it's gone.
 public enum QueControls {
+    /// Was the user's choice (false = hold ⌥). Now only read once, to tell former ⌥ users that ⌥ no longer calls Que.
     static let doubleTapKey = "Que_doubleTapControl"
-    public static let didChange = Notification.Name("QueControlsDidChange")
+    /// The short form used inside notices. Spelled out: at notice size "⌃⌃" looks like "^^".
+    static let clickPhrase = "Tap ⌃ twice, then click"
 
-    public static var usesDoubleTap: Bool {
-        get { UserDefaults.standard.bool(forKey: doubleTapKey) }
-        set {
-            guard newValue != usesDoubleTap else { return }
-            UserDefaults.standard.set(newValue, forKey: doubleTapKey)
-            NotificationCenter.default.post(name: didChange, object: nil)
-        }
+    /// True once, for someone who held ⌥ before 2.17.0: they get one heads-up in Que. Call at launch before the
+    /// welcome check (which marks a brand-new install as seen). Records the answer, so it's never true again.
+    public static func takeOptionRetiredNotice(defaults: UserDefaults = .standard) -> Bool {
+        let wasHoldingOption = !defaults.bool(forKey: doubleTapKey)
+            && ["Que_lastLaunchedCopy", "Que_callChoiceShown", "CursorDeck_launchAtLoginDefaultApplied"]
+                .contains { defaults.object(forKey: $0) != nil }   // used Que before (a brand-new Mac has none)
+        defaults.set(true, forKey: doubleTapKey)
+        return wasHoldingOption
     }
-
-    /// "⌥-click" / "⌃⌃ then click": the short form used inside notices.
-    static var clickPhrase: String { usesDoubleTap ? "⌃⌃ then click" : "⌥-click" }
 }

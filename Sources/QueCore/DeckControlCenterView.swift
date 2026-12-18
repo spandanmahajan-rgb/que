@@ -47,8 +47,6 @@ public final class DeckControlCenterState: ObservableObject {
     @Published public var isShakeClearEnabled: Bool = true
     @Published public var isLaunchAtLoginEnabled: Bool = false
     @Published public var isCopiedFeedback: Bool = false
-    /// How Que is called over: false = hold ⌥, true = tap ⌃ twice (QueControls).
-    @Published public var usesDoubleTap: Bool = QueControls.usesDoubleTap
     /// A newer version waiting to be installed (blue dot), or nil.
     @Published public var availableUpdate: String? = nil
 
@@ -88,12 +86,13 @@ public final class DeckControlCenterState: ObservableObject {
         self.isShakeClearEnabled = hudPanel?.shakeDetector.isEnabled ?? true
         self.isLaunchAtLoginEnabled = LaunchAtLoginManager.shared.isEnabled
         self.availableUpdate = UpdateManager.shared.availableVersion
-        self.usesDoubleTap = QueControls.usesDoubleTap
     }
 
-    public func toggleCallStyle() {
-        QueControls.usesDoubleTap.toggle()
-        usesDoubleTap = QueControls.usesDoubleTap
+    public func openGrid(onDismiss: (() -> Void)? = nil) {
+        onDismiss?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.hudPanel?.togglePreview()
+        }
     }
 
     public func toggleTracking() {
@@ -437,21 +436,14 @@ public struct DeckControlCenterView: View {
                 action: { state.copyAll() }
             )
 
-            // How Que is called over; a click switches to the other way (the How to Use page follows).
             actionButton(
-                id: "call",
-                symbol: nil,   // the key glyphs are the icon
-                label: state.usesDoubleTap ? "⌃⌃ Tap" : "⌥ Hold",
+                id: "grid",
+                symbol: "square.grid.2x2",
+                label: "Grid",
                 isDestructive: false,
-                isEnabled: true,
-                isHighlighted: !state.isTrackingPaused,   // blue = the chosen way is working (grey while paused)
-                action: { state.toggleCallStyle() }
+                isEnabled: state.itemCount > 0,
+                action: { state.openGrid(onDismiss: onDismiss) }
             )
-            .help(state.usesDoubleTap
-                  ? "Tap the Control key (⌃) twice to call Que over. Click to hold the Option key (⌥) instead."
-                  : "Hold the Option key (⌥) to call Que over. Click to tap the Control key (⌃) twice instead.")
-            .accessibilityLabel(state.usesDoubleTap ? "Call Que over: tap the Control key twice" : "Call Que over: hold the Option key")
-            .accessibilityHint(state.usesDoubleTap ? "Switches to holding the Option key" : "Switches to tapping the Control key twice")
 
             actionButton(
                 id: "clear",
@@ -671,7 +663,7 @@ public struct DeckControlCenterView: View {
                             .padding(.top, 8)
                             .padding(.bottom, 4)
 
-                        ForEach(Self.gestureGuide(doubleTap: state.usesDoubleTap)) { instructionRow($0, proxy: proxy) }
+                        ForEach(Self.gestureGuide) { instructionRow($0, proxy: proxy) }
 
                         dividerView
                             .padding(.vertical, 6)
@@ -680,7 +672,7 @@ public struct DeckControlCenterView: View {
                             .padding(.horizontal, 6)
                             .padding(.bottom, 4)
 
-                        ForEach(Self.settingsGuide(doubleTap: state.usesDoubleTap)) { instructionRow($0, proxy: proxy) }
+                        ForEach(Self.settingsGuide) { instructionRow($0, proxy: proxy) }
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 10)
@@ -698,8 +690,7 @@ public struct DeckControlCenterView: View {
         let description: String
     }
 
-    /// Describes only the chosen way of calling Que over (hold ⌥, or tap ⌃ twice), never both.
-    static func gestureGuide(doubleTap: Bool) -> [GuideItem] { [
+    static let gestureGuide: [GuideItem] = [
         GuideItem(id: "collect", symbol: "doc.on.doc", title: "Collect Images", badge: "⌘ C",
                   description: "Copy any image from a browser, Finder or a design app (right-click › Copy Image, or ⌘C). It joins Que."),
         GuideItem(id: "text", symbol: "text.cursor", title: "Collect Text", badge: "⌘ C C",
@@ -707,29 +698,26 @@ public struct DeckControlCenterView: View {
         GuideItem(id: "screenshots", symbol: "camera.viewfinder", title: "Screenshots", badge: "⌘ ⇧ 4",
                   description: "Take a screenshot as usual. It joins Que instead of landing on your desktop. Que hides while you choose the area."),
         GuideItem(id: "boards", symbol: "rectangle.stack", title: "Pinterest Boards", badge: "Link",
-                  description: doubleTap
-                    ? "Copy a public Pinterest board link and Que offers to add it. Tap the Control key (⌃) twice, then click Que to pick pins, or click and hold to add them all (up to 100). Pins already in Que are skipped."
-                    : "Copy a public Pinterest board link and Que offers to add it. Hold the Option key (⌥) and click Que to pick pins, or click and hold to add them all (up to 100). Pins already in Que are skipped."),
+                  description: "Copy a public Pinterest board link and Que offers to add it. Tap the Control key (⌃) twice, then click Que to pick pins, or click and hold to add them all (up to 100). Pins already in Que are skipped."),
         GuideItem(id: "videos", symbol: "film.stack", title: "Videos to GIF", badge: "Link",
                   description: "Copy a Pinterest video pin, a link ending in .mp4 or .mov, or a video file in Finder. Que turns it into a short looping GIF. To pick a different moment, open the preview, point at the GIF and click the pencil. For a GIF on a web page, right-click it and choose Copy Image Address; it joins Que still moving. YouTube isn't supported."),
-        GuideItem(id: "drop", symbol: "arrow.down.doc", title: "Drop on Slides", badge: doubleTap ? "⌃⌃ + Drag" : "⌥ + Drag",
-                  description: doubleTap
-                    ? "Tap the Control key (⌃) twice and Que sticks to your pointer (its dot glows). Drag it onto Slides, Keynote, Figma or a chat like WhatsApp and let go: all your images land at once. To send Que back without dropping, tap the Control key twice again."
-                    : "Hold the Option key (⌥) and Que jumps under your pointer. Drag it onto Slides, Keynote, Figma or a chat like WhatsApp and let go: all your images land at once."),
-        GuideItem(id: "grid", symbol: "square.grid.2x2", title: "Preview Grid", badge: doubleTap ? "⌃⌃ + Click" : "⌥ + Click",
-                  description: (doubleTap ? "Tap the Control key (⌃) twice, then click Que to see everything in it." : "Hold the Option key (⌥) and click Que to see everything in it.")
+        GuideItem(id: "drop", symbol: "arrow.down.doc", title: "Drop on Slides", badge: "⌃⌃ + Drag",
+                  description: "Tap the Control key (⌃) twice and Que sticks to your pointer (its dot glows). Drag it onto Slides, Keynote, Figma or a chat like WhatsApp and let go: all your images land at once. To send Que back without dropping, tap the Control key twice again."),
+        GuideItem(id: "grid", symbol: "square.grid.2x2", title: "Preview Grid", badge: "⌃⌃ + Click",
+                  description: "Tap the Control key (⌃) twice, then click Que to see everything in it, or click Grid in this panel."
                     + " Click images to select them (⇧-click selects a range), then drag them out or remove them with the trash button. Dragging copies them; they stay in Que. Collected text shows at the top: click it to edit what ⌘V pastes."),
         GuideItem(id: "shake", symbol: QueSymbol.shake, title: "Shake to Clear", badge: "Shake",
                   description: "Move the pointer quickly left and right a few times to clear Que, images and text."),
         GuideItem(id: "messages", symbol: "text.bubble", title: "Que Messages", badge: nil,
-                  description: doubleTap
-                    ? "Que grows to show what's happening, like a board being added. When a message offers two choices, tap the Control key (⌃) twice, then click Que for the first, or click and hold for the second."
-                    : "Que grows to show what's happening, like a board being added. When a message offers two choices, hold the Option key (⌥) and click Que for the first, or click and hold for the second."),
-    ] }
+                  description: "Que grows to show what's happening, like a board being added. When a message offers two choices, tap the Control key (⌃) twice, then click Que for the first, or click and hold for the second."),
+    ]
 
-    static func settingsGuide(doubleTap: Bool) -> [GuideItem] { [
+    /// Every How to Use badge and description, for the wording test.
+    public static var guideTexts: [String] { (gestureGuide + settingsGuide).map { ($0.badge ?? "") + " " + $0.description } }
+
+    static let settingsGuide: [GuideItem] = [
         GuideItem(id: "switch", symbol: "power", title: "Pause Que", badge: nil,
-                  description: "The switch at the top pauses Que. While paused, the dot turns orange, new copies and screenshots are skipped, and Que ignores clicks, shakes and \(doubleTap ? "Control key taps" : "the Option key"), so you can work freely in apps like Illustrator."),
+                  description: "The switch at the top pauses Que. While paused, the dot turns orange, new copies and screenshots are skipped, and Que ignores clicks, shakes and Control key taps, so you can work freely in apps like Illustrator."),
         GuideItem(id: "filter", symbol: "line.3.horizontal.decrease", title: "Smart Filter", badge: nil,
                   description: "Skips shapes and text copied in Figma, Photoshop and Illustrator, so only real images join Que."),
         GuideItem(id: "screenshots-setting", symbol: "camera.viewfinder", title: "Screenshots", badge: nil,
@@ -739,12 +727,12 @@ public struct DeckControlCenterView: View {
         GuideItem(id: "login", symbol: "power.circle", title: "Launch at Login", badge: nil,
                   description: "Starts Que in the menu bar when you log in."),
         GuideItem(id: "actions", symbol: "slider.horizontal.3", title: "Action Bar", badge: nil,
-                  description: "Copy All, Clear, and how Que comes to your pointer: hold the Option key (⌥), or tap the Control key (⌃) twice. Click it to switch; these tips follow your choice."),
+                  description: "Buttons for Copy All, Grid Preview and Clear."),
         GuideItem(id: "menu", symbol: "menubar.rectangle", title: "Quick Menu", badge: "Right-click",
                   description: "Right-click the menu bar icon to copy, clear, pause, check for updates, report a problem or quit without opening this panel."),
         GuideItem(id: "privacy", symbol: "lock", title: "Privacy", badge: nil,
                   description: "Copies from password managers are ignored. Images stay in a private temporary folder, never in your own folders. Collected text is only kept in memory. Que empties when you quit."),
-    ] }
+    ]
 
     /// Expand/collapse motion for a guide row; a plain fade when Reduce Motion is on.
     private var rowAnimation: Animation {
@@ -891,10 +879,6 @@ public struct KeycapBadgeView: View {
             return ["⌘", "C"]
         case "⌘ ⇧ 4":
             return ["⌘", "⇧", "4"]
-        case "⌥ + Drag":
-            return ["⌥", "+", "Drag"]
-        case "⌥ + Click":
-            return ["⌥", "+", "Click"]
         case "⌃⌃":
             return ["⌃", "⌃"]
         case "⌃⌃ + Drag":

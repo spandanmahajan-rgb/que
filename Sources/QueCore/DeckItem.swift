@@ -9,7 +9,7 @@ public enum DeckItemType: String, Codable {
     case fileURL
 }
 
-public struct DeckItem: Identifiable, Equatable {
+public struct DeckItem: Identifiable, Equatable, Codable {
     public let id: UUID
     public let createdAt: Date
     public let type: DeckItemType

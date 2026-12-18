@@ -75,6 +75,22 @@ public final class SnowView: NSView {
         render()
     }
 
+    /// Opening the preview from a full snow badge: the snow leaves the badge (the burst draws the crumbs) and comes
+    /// back with `refill()` once the badge shows again. Returns false (nothing happens) unless the badge is full.
+    public func takeBurst() -> Bool {
+        guard !isHidden, target >= 1, level >= 0.999 else { return false }
+        stopLink()
+        level = 0; velocity = 0
+        render()
+        return true
+    }
+
+    /// The badge is back after the preview: the snow rises to where it was.
+    public func refill() {
+        guard !isHidden, level < target else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { level = target; render() } else { startLink() }
+    }
+
     // MARK: - Motion (critically damped spring: no bounce; slower up than down)
 
     private func startLink() {
@@ -280,5 +296,171 @@ public final class SnowView: NSView {
             }
         }
         return dst
+    }
+}
+
+/// The burst when a full snow badge opens the preview: about 30 small lit snow crumbs and some powder fly a short way
+/// out of the badge, spin, fall and fade in under a second. Drawn in a click-through overlay around the badge (the badge's
+/// own window is only its size). Reduce Motion: no burst.
+final class SnowBurst: NSObject {
+    private struct Bit { let layer: CALayer; var x, y, vx, vy, rot, spin, age: CGFloat; let life, radius: CGFloat; let dust: Bool }
+    private static var current: SnowBurst?
+    private static let margin: CGFloat = 70
+    private let panel: NSPanel
+    private var bits: [Bit] = []
+    private var link: AnyObject?
+    private var lastTick = CACurrentMediaTime()
+
+    static func play(around badge: NSRect, dark: Bool) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        current?.finish()
+        let burst = SnowBurst(badge: badge, dark: dark)
+        current = burst
+        burst.link = burst.panel.startFrameLink(target: burst, selector: #selector(step))
+    }
+
+    private init(badge: NSRect, dark: Bool) {
+        let frame = badge.insetBy(dx: -Self.margin, dy: -Self.margin)
+        panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init()
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)   // above the opening preview, which would hide the crumbs
+        panel.contentView?.wantsLayer = true
+        guard let root = panel.contentView?.layer else { return }
+
+        // Bits start anywhere inside the capsule (overlay coordinates, y up) and fly outward from its centre, a little upward.
+        let w = badge.width, h = badge.height, r = h / 2, cx = Self.margin + w / 2, cy = Self.margin + h / 2
+        func spot() -> (CGFloat, CGFloat) {
+            for _ in 0..<40 {
+                let x = CGFloat.random(in: -w / 2 + 2 ... w / 2 - 2), y = CGFloat.random(in: -r + 1 ... r - 1)
+                if hypot(max(abs(x) - (w / 2 - r), 0), y) < r - 1 { return (cx + x, cy + y) }
+            }
+            return (cx, cy)
+        }
+        let sprites = Self.sprites(dark: dark)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for n in 0..<60 {
+            let dust = n >= 32
+            let (x, y) = spot()
+            let angle = atan2(y - cy, x - cx) + CGFloat.random(in: dust ? -3.2...3.2 : -0.6...0.6)
+            let speed = dust ? CGFloat.random(in: 15...48) : CGFloat.random(in: 24...72)
+            let layer = CALayer()
+            let radius = dust ? CGFloat.random(in: 0.15...0.3) : CGFloat.random(in: 0.9...2.0)
+            if dust {
+                layer.backgroundColor = (dark ? NSColor(red: 0.93, green: 0.95, blue: 0.98, alpha: 1) : NSColor(red: 0.80, green: 0.85, blue: 0.93, alpha: 1)).cgColor
+            } else {
+                layer.contents = sprites[n % sprites.count]
+                layer.contentsScale = 2
+            }
+            layer.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
+            layer.position = CGPoint(x: x, y: y)
+            root.addSublayer(layer)
+            bits.append(Bit(layer: layer, x: x, y: y, vx: cos(angle) * speed, vy: sin(angle) * speed + (dust ? 6 : CGFloat.random(in: 10...32)),
+                            rot: .random(in: 0...(2 * .pi)), spin: dust ? 0 : .random(in: -8...8), age: 0,
+                            life: dust ? .random(in: 0.35...0.65) : .random(in: 0.5...0.8), radius: radius, dust: dust))
+        }
+        CATransaction.commit()
+        panel.orderFrontRegardless()
+    }
+
+    @objc private func step() {
+        let now = CACurrentMediaTime()
+        let dt = CGFloat(min(0.05, now - lastTick))
+        lastTick = now
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for i in bits.indices {
+            var b = bits[i]
+            b.age += dt
+            let drag = pow(b.dust ? 0.08 : 0.25, dt)   // air slows the bits so the burst stays near the badge
+            b.vx *= drag; b.vy *= drag
+            b.vy -= (b.dust ? 25 : 140) * dt
+            b.x += b.vx * dt; b.y += b.vy * dt
+            b.rot += b.spin * dt
+            let left = max(0, 1 - b.age / b.life)
+            b.layer.position = CGPoint(x: b.x, y: b.y)
+            b.layer.opacity = Float(min(1, left * 1.8) * (b.dust ? 0.6 : 0.9))
+            b.layer.setAffineTransform(CGAffineTransform(rotationAngle: b.rot).scaledBy(x: 0.85 + 0.15 * left, y: 0.85 + 0.15 * left))
+            bits[i] = b
+        }
+        CATransaction.commit()
+        if bits.allSatisfy({ $0.age >= $0.life }) { finish() }
+    }
+
+    private func finish() {
+        panel.stopFrameLink(link)
+        link = nil
+        panel.orderOut(nil)
+        if Self.current === self { Self.current = nil }
+    }
+
+    // MARK: Crumb material
+
+    private static var cache: [Bool: [CGImage]] = [:]
+
+    /// 16 crumb pictures, drawn once: a few merged lumps with rough, pitted edges, lit like the badge's snow (bright to
+    /// the top-left, cool blue underneath), slightly see-through at the rim and with fine grain.
+    private static func sprites(dark: Bool) -> [CGImage] {
+        if let done = cache[dark] { return done }
+        let size = 40, n2 = size * size
+        let shade: (Float, Float, Float) = dark ? (168, 186, 218) : (146, 168, 204)
+        let lit: (Float, Float, Float) = (253, 254, 255)
+        let l: (Float, Float, Float) = (-0.48, 0.62, 0.62)   // from the top-left; ny below is flipped to point up
+        var images: [CGImage] = []
+        for n in 0..<16 {
+            let lumps = (0..<(3 + Int(SnowView.hash(n, 1) * 4))).map { m in
+                (x: (SnowView.hash(n, m + 2) - 0.5) * 0.6, y: (SnowView.hash(n, m + 9) - 0.5) * 0.55, r: 0.22 + SnowView.hash(n, m + 20) * 0.28)
+            }
+            var height = [Float](repeating: 0, count: n2)
+            for j in 0..<size {
+                for i in 0..<size {
+                    let u = (Float(i) + 0.5) / Float(size) * 2 - 1, v = (Float(j) + 0.5) / Float(size) * 2 - 1
+                    var h: Float = 0
+                    for lump in lumps {
+                        let d = 1 - ((u - lump.x) * (u - lump.x) + (v - lump.y) * (v - lump.y)) / (lump.r * lump.r)
+                        if d > 0 { h = max(h, d.squareRoot() * lump.r) }
+                    }
+                    guard h > 0 else { continue }
+                    let rough = (SnowView.vn(u * 5 + Float(n) * 7, v * 5) - 0.5) * 0.14 + (SnowView.vn(u * 12 + Float(n) * 3, v * 12 + 5) - 0.5) * 0.08
+                    let pits = (SnowView.vn(u * 22 + Float(n), v * 22) - 0.5) * 0.03
+                    height[j * size + i] = h + (rough + pits) * min(1, h * 6)
+                }
+            }
+            var px = [UInt8](repeating: 0, count: n2 * 4)
+            for j in 0..<size {
+                for i in 0..<size {
+                    let k = j * size + i, h = height[k]
+                    guard h > 0.01 else { continue }
+                    let hl = i > 0 ? height[k - 1] : 0, hr = i < size - 1 ? height[k + 1] : 0
+                    let hu = j > 0 ? height[k - size] : 0, hd = j < size - 1 ? height[k + size] : 0
+                    var nx = -(hr - hl) * Float(size) / 4, ny = (hd - hu) * Float(size) / 4, nz: Float = 1
+                    let nn = (nx * nx + ny * ny + nz * nz).squareRoot(); nx /= nn; ny /= nn; nz /= nn
+                    let ln = (l.0 * l.0 + l.1 * l.1 + l.2 * l.2).squareRoot()
+                    var w = min(1, max(0, ((nx * l.0 + ny * l.1 + nz * l.2) / ln + 0.35) / 1.25)); w = w * w * (3 - 2 * w)
+                    w *= 0.82 + 0.18 * min(1, h * 5)                      // creases between lumps sit in shadow
+                    let grain = 1 + (SnowView.hash(i + n * 91, j) - 0.5) * 0.1
+                    let a = min(1, (h - 0.01) * 12) * (0.8 + 0.2 * min(1, h * 4))   // the rim is a little see-through
+                    let o = k * 4
+                    px[o] = UInt8(min(255, (shade.0 + (lit.0 - shade.0) * w) * grain) * a)
+                    px[o + 1] = UInt8(min(255, (shade.1 + (lit.1 - shade.1) * w) * grain) * a)
+                    px[o + 2] = UInt8(min(255, (shade.2 + (lit.2 - shade.2) * w) * grain) * a)
+                    px[o + 3] = UInt8(a * 255)
+                }
+            }
+            if let provider = CGDataProvider(data: Data(px) as CFData),
+               let image = CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) {
+                images.append(image)
+            }
+        }
+        cache[dark] = images
+        return images
     }
 }

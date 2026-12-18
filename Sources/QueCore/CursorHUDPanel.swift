@@ -19,21 +19,17 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
     private var wasMagnetHeld = false
     private var originBeforeDrag: NSPoint?   // a cancelled drag puts the badge back here instead of sweeping in from off-screen
 
-    /// "Tap ⌃ twice" (see QueControls): ⌃⌃ snaps the pill under the pointer until ⌃⌃ again or a drop; ⌥ then no
-    /// longer snaps, so ⌥-drag duplicates in other apps.
-    private var isDoubleTapMode: Bool { QueControls.usesDoubleTap }
+    /// ⌃⌃ snaps the pill under the pointer until ⌃⌃ again or a drop (see QueControls). ⌥ never snaps, so ⌥-drag
+    /// duplicates in other apps.
     private var controlDoubleTap = ControlDoubleTap()
     public var isTapSnapped = false {   // public so tests can set it without two real ⌃ taps
         didSet { if isTapSnapped != oldValue { hudView.isTapSnapped = isTapSnapped } }
     }
 
-    /// The user is catching the pill: ⌥ held, or snapped by ⌃⌃ in double-tap mode.
-    private var isCatching: Bool {
-        isDoubleTapMode ? isTapSnapped : CGEventSource.flagsState(.hidSystemState).contains(.maskAlternate)
-    }
+    /// The user is catching the pill: snapped by ⌃⌃.
+    private var isCatching: Bool { isTapSnapped }
 
     private func pollDoubleTap() {
-        guard isDoubleTapMode else { isTapSnapped = false; return }
         if controlDoubleTap.poll() && !isTrackingPaused { isTapSnapped.toggle() }
     }
 
@@ -52,6 +48,8 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
 
     // MARK: Notice state
     private var notice: PillNotice?
+    /// True while a message is showing (so a nudge waits its turn instead of replacing it).
+    public var isShowingNotice: Bool { notice != nil }
     private var noticeToken = 0
     /// True while the pill shrinks back to its dot and fades after the last notice on an empty deck.
     private var isCollapsing = false
@@ -102,7 +100,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         }
     }
 
-    /// Scrolling: the pill sits under the pointer while ⌥ is held, so it used to swallow ⌥ + scroll (zoom in
+    /// Scrolling: the pill sits under the pointer while caught, so it used to swallow ⌥ + scroll (zoom in
     /// Illustrator, Figma, Maps). Scrolling is never something the pill needs, so the first wheel event it sees
     /// makes the pill click-through until the wheel has been quiet for a moment; the app underneath then gets the
     /// rest. (The very first tick is lost: events can't be re-posted without a permission.)
@@ -151,7 +149,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         ignoresMouseEvents = false
         hidesOnDeactivate = false          // Never auto-hide on app switch
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]   // so "click wallpaper to reveal desktop" leaves it by the pointer instead of sliding it to the screen edge
 
         hudView.queueManager = queueManager
         hudView.delegate = self
@@ -164,15 +162,15 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             guard let self = self, !self.isDragging, !self.isDismissing, !self.isSuspended,
                   !self.queueManager.isCompletelyEmpty else { return nil }
             let size = self.frame.size
-            // ⌃⌃ snap ends when the preview closes, so aim beside the pointer; only a held ⌥ keeps the badge under it.
-            let origin = self.restingOrigin(for: size, mouse: NSEvent.mouseLocation,
-                                            magnet: !self.isTrackingPaused && !self.isDoubleTapMode && self.isCatching)
+            // ⌃⌃ snap ends when the preview closes, so aim beside the pointer.
+            let origin = self.restingOrigin(for: size, mouse: NSEvent.mouseLocation, magnet: false)
             self.setFrame(NSRect(origin: origin, size: size), display: false)   // hidden (alpha 0): ready to take over
             return self.frame
         }
         previewPanel.revealTarget = { [weak self] in
             guard let self = self, !self.isHiddenForScreenshot else { return }
             self.badgeRevealedEarly = true
+            self.hudView.refillSnow()   // the snow rises back as the tiles fly home
             self.alphaValue = 0
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.12
@@ -359,9 +357,9 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             return
         }
 
-        // ⌥ pulls the pill under the pointer like a magnet: ⌥ + drag = burst-drop, ⌥ + click = open preview grid.
-        // (⌘ used to as well; dropped so ⌘-click in browsers and design apps never lands on the pill.)
-        // Paused: the pill only follows; ⌥ no longer pulls it under the pointer.
+        // ⌃⌃ pulls the pill under the pointer like a magnet: then drag = burst-drop, click = open preview grid.
+        // (⌘, then ⌥, used to; dropped so ⌘-click and ⌥-drag in other apps never land on the pill.)
+        // Paused: the pill only follows.
         let isMagnetHeld = !isTrackingPaused && isCatching
 
         let currentOrigin = frame.origin
@@ -426,7 +424,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         setFrame(NSRect(x: currentOrigin.x + dx, y: currentOrigin.y + dy, width: currentW, height: currentH), display: sizeChanged)
     }
 
-    /// Where the pill rests for this pointer: under it while ⌥ pulls (magnet), otherwise beside it, edge-aware.
+    /// Where the pill rests for this pointer: under it while caught (magnet), otherwise beside it, edge-aware.
     private func restingOrigin(for size: NSSize, mouse mousePos: NSPoint, magnet: Bool) -> NSPoint {
         // Find current display frame (taking Dock and Menu Bar into account)
         let screen = NSScreen.screens.first { NSMouseInRect(mousePos, $0.frame, false) }
@@ -612,7 +610,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
     private func scheduleNoticeEnd(after delay: TimeInterval, token: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self = self, self.noticeToken == token else { return }
-            // Don't pull the notice away while the user is holding ⌥ to catch the pill.
+            // Don't pull the notice away while the user has caught the pill (⌃⌃).
             if self.isCatching {
                 self.scheduleNoticeEnd(after: 1.0, token: token)
                 return
@@ -665,6 +663,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
         // Morph effect: The pill seamlessly blossoms into the preview deck.
         // We hide the pill so there is NEVER a second deck beside it!
         let pillRect = self.frame
+        hudView.burstSnowIfFull()
         self.alphaValue = 0.0
 
         previewPanel.open(from: pillRect, queueManager: queueManager) { [weak self] in
@@ -673,6 +672,7 @@ public final class CursorHUDPanel: NSPanel, DeckHUDViewDelegate {
             self.alphaValue = 1.0
             // Shrink close: the glass is already there, so dot and count settle in. Tile close: already showing.
             if !self.badgeRevealedEarly && !self.isHiddenForScreenshot { self.hudView.fadeInContents() }
+            self.hudView.refillSnow()
             self.badgeRevealedEarly = false
             self.updatePosition()
         }

@@ -32,34 +32,32 @@ public final class MenuBarManager: NSObject {
         setupStatusBar()
     }
 
-    // MARK: - Update dot
-
-    /// Blue dot drawn over the small circle of the menu bar mark while an update is waiting. The mark itself stays a
-    /// template image (so macOS keeps tinting it for light/dark menu bars); only this dot is coloured.
-    private let updateDot: NSView = {
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.systemBlue.cgColor
-        view.isHidden = true
-        view.setAccessibilityElement(false)
-        return view
-    }()
+    // MARK: - Update cue
 
     private var hasUpdate: Bool { UpdateManager.shared.availableVersion != nil }
+    private var nudgeTimer: Timer?
 
-    /// Puts the dot exactly where the mark's small circle is, wherever the image sits in the button (alone, or left of
-    /// the count / ⏸). Re-run whenever the image, title or button size changes.
-    private func positionUpdateDot() {
-        guard let button = statusItem?.button, let cell = button.cell else { return }
-        updateDot.isHidden = !hasUpdate
-        guard hasUpdate else { return }
-        let imageRect = cell.imageRect(forBounds: button.bounds)
-        let scale = imageRect.width / QueLogoAsset.menuBarImage.size.width
-        let dot = QueLogoAsset.updateDotRect
-        let x = imageRect.minX + dot.minX * scale
-        let y = button.isFlipped ? imageRect.minY + dot.minY * scale : imageRect.maxY - dot.maxY * scale
-        updateDot.frame = NSRect(x: x, y: y, width: dot.width * scale, height: dot.height * scale)
-        updateDot.layer?.cornerRadius = updateDot.frame.width / 2
+    /// The whole mark in blue while an update waits. A plain (non-template) image, so macOS doesn't tint it back.
+    private static let blueMarkImage: NSImage = {
+        let mark = QueLogoAsset.menuBarImage
+        let image = NSImage(size: mark.size, flipped: false) { rect in
+            mark.draw(in: rect)
+            NSColor.systemBlue.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        image.accessibilityDescription = "Que, update available"
+        return image
+    }()
+
+    /// Once a minute: if a nudge is due and the floating Que is free (not paused, busy or showing a message), show it.
+    private func startUpdateNudges() {
+        nudgeTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            guard let self = self, let hud = self.hudPanel, !(self.clipboardWatcher?.isPaused ?? false),
+                  !hud.isWorking, !hud.isShowingNotice, let nudge = UpdateManager.shared.takeDueNudge() else { return }
+            hud.show(nudge)
+        }
+        nudgeTimer?.tolerance = 10
     }
 
     private func setupStatusBar() {
@@ -73,11 +71,6 @@ public final class MenuBarManager: NSObject {
             button.target = self
             button.action = #selector(statusBarButtonClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.addSubview(updateDot)
-            button.postsFrameChangedNotifications = true
-            NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: button, queue: .main) { [weak self] _ in
-                self?.positionUpdateDot()
-            }
         }
         NotificationCenter.default.addObserver(forName: UpdateManager.availabilityDidChange, object: nil, queue: .main) { [weak self] _ in
             self?.updateStatusItemBadge()
@@ -112,6 +105,7 @@ public final class MenuBarManager: NSObject {
         controlCenterMenu.delegate = self
 
         updateStatusItemBadge()
+        startUpdateNudges()
 
         queueManager.addObserver { [weak self] _ in
             self?.updateStatusItemBadge()
@@ -201,17 +195,13 @@ public final class MenuBarManager: NSObject {
         guard let button = statusItem?.button else { return }
         let count = queueManager.count
         let isPaused = clipboardWatcher?.isPaused ?? false
-        button.image = hasUpdate ? QueLogoAsset.menuBarImageWithoutDot : QueLogoAsset.menuBarImage
+        button.image = hasUpdate ? Self.blueMarkImage : QueLogoAsset.menuBarImage
         if let version = UpdateManager.shared.availableVersion {
             button.toolTip = "Que \(version) is available"
             button.setAccessibilityValue("Update available")
         } else {
             button.toolTip = "Que"
             button.setAccessibilityValue(nil)
-        }
-        defer {
-            positionUpdateDot()
-            DispatchQueue.main.async { [weak self] in self?.positionUpdateDot() }   // after the status item resizes
         }
         if isPaused {
             button.imagePosition = .imageLeft

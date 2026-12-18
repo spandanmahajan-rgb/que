@@ -11,7 +11,7 @@ import AppKit
 /// says what happened and what to do next, no apologies).
 public struct PillNotice {
     public enum Tone {
-        case neutral, success, warning, error
+        case neutral, success, warning, error, update
 
         /// The pill's status dot takes this colour while the notice is showing.
         var dotColor: NSColor {
@@ -20,6 +20,7 @@ public struct PillNotice {
             case .success: return NSColor(red: 0.20, green: 0.85, blue: 0.40, alpha: 1.0)   // the pill's usual emerald
             case .warning: return .systemOrange
             case .error: return .systemRed
+            case .update: return .systemBlue   // matches the blue menu bar icon
             }
         }
     }
@@ -203,6 +204,11 @@ public extension PillNotice {
     /// At `DeckQueueManager.capacity`: new images are turned away until the user clears Que.
     static func queFull() -> PillNotice {
         PillNotice("Que is full", detail: "Clear Que to add more.", tone: .warning, duration: 4)
+    }
+
+    /// Once, after updating, for someone who used to hold ⌥ to call Que over.
+    static func optionRetired() -> PillNotice {
+        PillNotice("Tap ⌃ twice to call Que", detail: "Holding ⌥ doesn't anymore.", tone: .neutral, duration: 10)
     }
 
     static func pinFailed() -> PillNotice {

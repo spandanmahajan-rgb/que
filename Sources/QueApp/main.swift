@@ -18,6 +18,9 @@ LaunchAtLoginManager.shared.migrateLegacyAgent()
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 
+// Asked before the welcome check, which marks even a brand-new install as having used Que.
+let tellOptionRetired = QueControls.takeOptionRetiredNotice()
+
 // A copy installed by hand (from Que.dmg; new or returning user) gets the welcome + tour. In-app updates and normal
 // launches don't.
 let showWelcome = WelcomeWindowController.shouldShowWelcome(copyID: WelcomeWindowController.currentCopyID())
@@ -33,6 +36,8 @@ if Bundle.main.bundlePath.hasPrefix("/Applications") && !UserDefaults.standard.b
 }
 
 let queueManager = DeckQueueManager()
+queueManager.restoreAfterUpdate()   // an update keeps what was in Que; a normal quit still clears it
+UpdateManager.shared.willQuitToUpdate = { queueManager.saveForUpdate() }
 let clipboardWatcher = ClipboardWatcher(queueManager: queueManager)
 let screenshotWatcher = ScreenshotWatcher(queueManager: queueManager)
 let hudPanel = CursorHUDPanel(queueManager: queueManager)
@@ -62,8 +67,13 @@ if showWelcome || CommandLine.arguments.contains("--show-welcome") {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { WelcomeWindowController.shared.show() }
 }
 
-// Quiet background update checks (4 s after launch, then while running). A newer version turns the small circle of the
-// menu bar icon blue; the update window only opens from "Check for Updates…" / "Update to Que x…".
+// Holding ⌥ no longer calls Que over (2.17.0): one heads-up for those who used it, unless the welcome tour teaches ⌃⌃.
+if tellOptionRetired && !showWelcome {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { hudPanel.show(.optionRetired()) }
+}
+
+// Quiet background update checks (4 s after launch, then while running). A newer version turns the menu bar icon blue and
+// the floating Que nudges (UpdateManager.nudges); the update window opens only from the menu bar ("Check for Updates…" / "Update to Que x…").
 UpdateManager.shared.startBackgroundChecks()
 
 // Keep app event loop running
