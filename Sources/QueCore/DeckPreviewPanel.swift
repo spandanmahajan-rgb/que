@@ -703,6 +703,13 @@ public final class DeckPreviewPanel: NSPanel {
                 }
             }
             startCollapseLink()
+            // The frame link only ticks while the preview's screen draws it (off screen, display asleep): without
+            // this the close never finished, the badge stayed invisible and copies seemed to stop until a restart.
+            let started = collapseStart?.time
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self = self, self.isClosing, self.collapseStart?.time == started else { return }
+                self.finishClose()
+            }
             return
         }
 
